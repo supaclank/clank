@@ -18,7 +18,7 @@ import (
 //  2. `make install` — laptops get the new clank that knows the new pin.
 //  3. Sprites probe-and-reinstall on next EnsureHost (~30-90s one-shot cost).
 //  4. Laptops below the floor see the upgrade hint at first opencode use.
-const PinnedOpencodeVersion = "1.17.18"
+const PinnedOpencodeVersion = "1.18.32"
 
 // OpencodeVersionAtLeast reports whether version v is >= floor. Used by
 // the ACP path to gate `opencode acp` on a verified-surface floor.

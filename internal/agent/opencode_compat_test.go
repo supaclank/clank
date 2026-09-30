@@ -34,3 +34,14 @@ func TestOpencodeVersionAtLeast(t *testing.T) {
 		}
 	}
 }
+
+func TestPinnedOpencodeSupportsFreeTier(t *testing.T) {
+	t.Parallel()
+	compatible, err := agent.OpencodeVersionAtLeast(agent.PinnedOpencodeVersion, "1.18.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !compatible {
+		t.Fatalf("pinned OpenCode %s cannot use the free tier (requires 1.18.0 or newer)", agent.PinnedOpencodeVersion)
+	}
+}
