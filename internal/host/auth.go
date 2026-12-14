@@ -176,10 +176,9 @@ type flowState struct {
 	cancel     context.CancelFunc
 	finishedAt time.Time
 
-	// setupSession is non-nil only for oauth-code flows that have
-	// spawned `claude setup-token` and are waiting for the token.
-	// The background awaiter owns teardown via defer sess.close().
-	setupSession *setupTokenSession
+	// codeSession is non-nil only while an oauth-code flow's CLI
+	// subprocess is running. The background awaiter owns teardown.
+	codeSession authCodeSession
 
 	// done is closed by the background token awaiter when an oauth-code
 	// flow reaches a terminal state. SubmitAuthCode waits on it so it can
@@ -188,6 +187,13 @@ type flowState struct {
 	// captured, not merely that the code was written). Nil for non-
 	// oauth-code flows.
 	done chan struct{}
+}
+
+// authCodeSession is a running CLI sign-in that accepts a pasted
+// authorization code.
+type authCodeSession interface {
+	submitCode(code string) error
+	close()
 }
 
 // AuthManager owns provider authentication for one host (one
@@ -281,7 +287,8 @@ func (a *AuthManager) SetHTTPClient(c *http.Client) {
 
 // EnableClaudeCLIFallback lets ListProviders report the machine's own
 // claude CLI login (Keychain / ~/.claude/.credentials.json) as a
-// connected subscription provider when the anthropic sink is empty. A
+// connected subscription provider when the anthropic sink is empty, and
+// makes StartOAuthCodeFlow create that login via `claude auth login`. A
 // deployment decision, not a default: the local laptop provisioner
 // enables it — the host IS the user's machine, where AnthropicEnv
 // already returns nil and the spawned claude uses that login anyway —
@@ -587,18 +594,15 @@ func (a *AuthManager) runAPIKeyFlow(ctx context.Context, flowID, providerID, key
 	a.transition(flowID, agent.DeviceFlowSuccess, "")
 }
 
-// setupTokenURLTimeout caps how long we wait for `claude setup-token`
-// to print its authorize URL. Generous enough that the CLI's startup
+// setupTokenURLTimeout caps how long we wait for the claude CLI to
+// print its authorize URL. Generous enough that the CLI's startup
 // banner + animations complete on a cold sprite; short enough that a
 // hung CLI doesn't leave a flow stuck.
 const setupTokenURLTimeout = 30 * time.Second
 
 // setupTokenAwaitTokenTimeout caps how long the background awaiter waits
-// for the long-lived token to appear. It spans the human step of
-// authenticating in the browser, so it's minutes, not seconds. Covers
-// both completion paths: the native-local case where setup-token's own
-// localhost callback finishes the flow with no paste, and the remote
-// case where the token only appears after the user pastes a code.
+// for an oauth-code flow to finish. It spans the human step of signing
+// in through the browser, so it's minutes, not seconds.
 const setupTokenAwaitTokenTimeout = 5 * time.Minute
 
 // ErrInvalidAuthCode is returned when SubmitAuthCode is called with
@@ -609,20 +613,17 @@ var ErrInvalidAuthCode = errors.New("auth code cannot be empty")
 // that wasn't started via StartOAuthCodeFlow.
 var ErrFlowNotOAuthCode = errors.New("flow is not an oauth-code flow")
 
-// StartOAuthCodeFlow spawns `claude setup-token` in a PTY, waits for it
-// to print its authorize URL, and returns the URL + a flow_id. A
-// background awaiter then captures the long-lived token from whichever
-// source produces it:
+// StartOAuthCodeFlow starts a Claude subscription sign-in and returns
+// its authorize URL + a flow_id. The mechanism depends on the host:
 //
-//   - native-local: setup-token opens the user's browser and completes
-//     via its OWN localhost callback — the token appears with no pasted
-//     code, so the flow reaches success without SubmitAuthCode.
-//   - remote: the IdP shows a code on its hosted page; the user pastes
-//     it via SubmitAuthCode, and the same awaiter catches the resulting
-//     token.
+//   - local (claude CLI fallback enabled): `claude auth login` signs the
+//     machine's own CLI in; clank stores nothing.
+//   - remote: `claude setup-token` in a PTY mints a long-lived token that
+//     clank stores and injects into spawned agents.
 //
-// The session lives until the awaiter finishes (success/error/timeout)
-// or CancelFlow cancels it.
+// Either CLI can finish through its own localhost callback or through a
+// code the user pastes via SubmitAuthCode. The session lives until the
+// background awaiter finishes or CancelFlow cancels it.
 func (a *AuthManager) StartOAuthCodeFlow(ctx context.Context, providerID string) (agent.DeviceFlowStart, error) {
 	info, ok := providerByID(providerID)
 	if !ok || info.AuthType != agent.AuthTypeOAuthCode {
@@ -631,7 +632,13 @@ func (a *AuthManager) StartOAuthCodeFlow(ctx context.Context, providerID string)
 	if err := a.requireProviderAllowed(info); err != nil {
 		return agent.DeviceFlowStart{}, err
 	}
+	if a.claudeCLIFallback {
+		return a.startClaudeLoginFlow(ctx)
+	}
+	return a.startSetupTokenFlow(ctx, providerID)
+}
 
+func (a *AuthManager) startSetupTokenFlow(ctx context.Context, providerID string) (agent.DeviceFlowStart, error) {
 	sess, err := startSetupToken(ctx)
 	if err != nil {
 		return agent.DeviceFlowStart{}, fmt.Errorf("start setup-token: %w", err)
@@ -645,62 +652,89 @@ func (a *AuthManager) StartOAuthCodeFlow(ctx context.Context, providerID string)
 		return agent.DeviceFlowStart{}, fmt.Errorf("await authorize URL: %w", err)
 	}
 
-	// Independent lifetime: the token can arrive minutes later (after the
-	// user signs in), well past the request ctx's deadline.
+	return a.trackOAuthCodeFlow(sess, verificationURL, func(ctx context.Context) error {
+		token, err := sess.awaitToken(ctx)
+		if err != nil {
+			return fmt.Errorf("await token: %w", err)
+		}
+		if err := a.writeAnthropicCredential(providerID, token); err != nil {
+			return fmt.Errorf("write anthropic credential: %w", err)
+		}
+		return nil
+	}), nil
+}
+
+func (a *AuthManager) startClaudeLoginFlow(ctx context.Context) (agent.DeviceFlowStart, error) {
+	sess, err := startClaudeLogin(a.homeDir)
+	if err != nil {
+		return agent.DeviceFlowStart{}, fmt.Errorf("start claude login: %w", err)
+	}
+
+	urlCtx, cancel := context.WithTimeout(ctx, setupTokenURLTimeout)
+	defer cancel()
+	verificationURL, err := sess.awaitURL(urlCtx)
+	if err != nil {
+		sess.close()
+		return agent.DeviceFlowStart{}, fmt.Errorf("await authorize URL: %w", err)
+	}
+
+	return a.trackOAuthCodeFlow(sess, verificationURL, func(ctx context.Context) error {
+		if err := sess.awaitExit(ctx); err != nil {
+			return err
+		}
+		if !claudeCLILoginPresent(ctx, a.homeDir) {
+			return ErrClaudeLoginIncomplete
+		}
+		return nil
+	}), nil
+}
+
+// trackOAuthCodeFlow registers a pending flow for sess and runs finish
+// in the background; its result becomes the flow's terminal state. The
+// awaiter owns session teardown and closes done so a waiting
+// SubmitAuthCode observes the outcome. A failure after CancelFlow leaves
+// the canceled state intact.
+func (a *AuthManager) trackOAuthCodeFlow(sess authCodeSession, verificationURL string, finish func(context.Context) error) agent.DeviceFlowStart {
+	// Independent lifetime: sign-in can take minutes, well past the
+	// request ctx's deadline.
 	awaitCtx, cancelAwait := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	flowID := ulid.Make().String()
 	a.flowMu.Lock()
 	a.flows[flowID] = &flowState{
-		state:        agent.DeviceFlowPending,
-		cancel:       cancelAwait,
-		setupSession: sess,
-		done:         done,
+		state:       agent.DeviceFlowPending,
+		cancel:      cancelAwait,
+		codeSession: sess,
+		done:        done,
 	}
 	a.flowMu.Unlock()
 
 	go func() {
-		defer cancelAwait() // prevent context leak on non-CancelFlow exits
-		a.awaitOAuthCodeToken(awaitCtx, flowID, providerID, sess, done)
+		defer cancelAwait()
+		defer close(done)
+		defer sess.close()
+
+		finishCtx, cancel := context.WithTimeout(awaitCtx, setupTokenAwaitTokenTimeout)
+		defer cancel()
+		if err := finish(finishCtx); err != nil {
+			a.failFlowIfActive(flowID, err.Error())
+			return
+		}
+		// Drop the session before the success transition so a racing
+		// SubmitAuthCode doesn't write to a closing subprocess.
+		a.flowMu.Lock()
+		if cur, ok := a.flows[flowID]; ok {
+			cur.codeSession = nil
+		}
+		a.flowMu.Unlock()
+		a.transition(flowID, agent.DeviceFlowSuccess, "")
 	}()
 
 	return agent.DeviceFlowStart{
 		FlowID:          flowID,
 		VerificationURL: verificationURL,
 		ExpiresAt:       time.Now().Add(setupTokenAwaitTokenTimeout),
-	}, nil
-}
-
-// awaitOAuthCodeToken blocks until setup-token prints the long-lived
-// token (from either completion path), persists it, and transitions the
-// flow to success. Owns session teardown on every exit path and closes
-// done so a waiting SubmitAuthCode observes the terminal state. A failure
-// or timeout transitions the flow to error — unless CancelFlow already
-// moved it to a terminal state, which failFlowIfActive leaves intact.
-func (a *AuthManager) awaitOAuthCodeToken(ctx context.Context, flowID, providerID string, sess *setupTokenSession, done chan struct{}) {
-	defer close(done)
-	defer sess.close()
-
-	tokCtx, cancel := context.WithTimeout(ctx, setupTokenAwaitTokenTimeout)
-	defer cancel()
-	token, err := sess.awaitToken(tokCtx)
-	if err != nil {
-		a.failFlowIfActive(flowID, "await token: "+err.Error())
-		return
 	}
-	if err := a.writeAnthropicCredential(providerID, token); err != nil {
-		a.failFlowIfActive(flowID, "write anthropic credential: "+err.Error())
-		return
-	}
-	// Drop the session reference before the success transition so a
-	// racing SubmitAuthCode sees the flow is done rather than writing to
-	// a closing PTY.
-	a.flowMu.Lock()
-	if cur, ok := a.flows[flowID]; ok {
-		cur.setupSession = nil
-	}
-	a.flowMu.Unlock()
-	a.transition(flowID, agent.DeviceFlowSuccess, "")
 }
 
 // failFlowIfActive transitions the flow to error only while it's still
@@ -726,13 +760,12 @@ func (a *AuthManager) finishFlowIfActive(flowID string, state agent.DeviceFlowSt
 	a.gcFlowsLocked()
 }
 
-// SubmitAuthCode writes a user-pasted code into the running setup-token
-// subprocess, then blocks until the background token awaiter (started in
-// StartOAuthCodeFlow) captures the token and reaches a terminal state.
-// It returns nil on success and the flow's error otherwise, preserving
-// the synchronous contract remote clients rely on. Only the remote path
-// calls this; the native-local path self-completes via the browser
-// callback and never needs a pasted code.
+// SubmitAuthCode writes a user-pasted code into the flow's running CLI
+// subprocess, then blocks until the background awaiter (started in
+// StartOAuthCodeFlow) reaches a terminal state. It returns nil on
+// success and the flow's error otherwise, preserving the synchronous
+// contract remote clients rely on. Not needed when the CLI's own
+// browser callback completes the flow.
 func (a *AuthManager) SubmitAuthCode(ctx context.Context, providerID, flowID, code string) error {
 	info, ok := providerByID(providerID)
 	if !ok || info.AuthType != agent.AuthTypeOAuthCode {
@@ -752,7 +785,7 @@ func (a *AuthManager) SubmitAuthCode(ctx context.Context, providerID, flowID, co
 		a.flowMu.Unlock()
 		return ErrUnknownFlow
 	}
-	sess := f.setupSession
+	sess := f.codeSession
 	done := f.done
 	a.flowMu.Unlock()
 	if done == nil {
