@@ -426,7 +426,7 @@ func (a *AuthManager) ListProviders(ctx context.Context, backend agent.BackendTy
 		case a.envCredentialPresent(p.ProviderID):
 			p.Connected = true
 			p.Source = agent.CredentialSourceEnv
-		case p.ProviderID == ProviderAnthropicClaudeCode && a.claudeCLIFallback && claudeCLILoginPresent(ctx, a.homeDir):
+		case p.ProviderID == ProviderAnthropicClaudeCode && a.claudeCLIFallback && claudeCLILoginPresent(ctx, a.claudeConfigDir()):
 			p.Connected = true
 			p.Source = agent.CredentialSourceClaudeCLI
 		case p.ProviderID == ProviderOpenAICodexChatGPT && a.codexCLIAuth && codexCLILoginPresent(a.codexAuthJSONPath()):
@@ -665,7 +665,7 @@ func (a *AuthManager) startSetupTokenFlow(ctx context.Context, providerID string
 }
 
 func (a *AuthManager) startClaudeLoginFlow(ctx context.Context) (agent.DeviceFlowStart, error) {
-	sess, err := startClaudeLogin(a.homeDir)
+	sess, err := startClaudeLogin(a.homeDir, a.lookupEnv(EnvClaudeConfigDir))
 	if err != nil {
 		return agent.DeviceFlowStart{}, fmt.Errorf("start claude login: %w", err)
 	}
@@ -682,8 +682,15 @@ func (a *AuthManager) startClaudeLoginFlow(ctx context.Context) (agent.DeviceFlo
 		if err := sess.awaitExit(ctx); err != nil {
 			return err
 		}
-		if !claudeCLILoginPresent(ctx, a.homeDir) {
+		if !claudeCLILoginPresent(ctx, a.claudeConfigDir()) {
 			return ErrClaudeLoginIncomplete
+		}
+		// A stored clank credential would still be injected ahead of the
+		// CLI login this flow just created.
+		for _, id := range []string{ProviderAnthropicClaudeCode, ProviderAnthropicAPI} {
+			if err := a.removeAnthropicCredential(id); err != nil {
+				return fmt.Errorf("clear stored anthropic credential: %w", err)
+			}
 		}
 		return nil
 	}), nil
@@ -794,11 +801,9 @@ func (a *AuthManager) SubmitAuthCode(ctx context.Context, providerID, flowID, co
 	}
 
 	if sess != nil {
-		// On a write failure the subprocess has almost certainly exited;
-		// the awaiter catches that via done and drives the flow to error.
-		if err := sess.submitCode(code); err != nil {
-			return fmt.Errorf("submit code: %w", err)
-		}
+		// A failed write means the subprocess already exited; the awaiter
+		// holds the real outcome, which may still be success.
+		_ = sess.submitCode(code)
 	}
 	// sess == nil: the awaiter already cleared the session (self-complete
 	// beat the paste or is finishing). Fall through to wait on done.

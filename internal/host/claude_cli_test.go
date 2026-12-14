@@ -41,7 +41,7 @@ func TestClaudeCLILoginPresent_CredentialsFile(t *testing.T) {
 	home := t.TempDir()
 	writeClaudeCredentialsFile(t, home, `{"claudeAiOauth":{}}`)
 
-	if !claudeCLILoginPresent(context.Background(), home) {
+	if !claudeCLILoginPresent(context.Background(), filepath.Join(home, ".claude")) {
 		t.Error("want present=true with a non-empty ~/.claude/.credentials.json")
 	}
 }
@@ -71,7 +71,7 @@ func TestClaudeCLILoginPresent_EmptyCredentialsFile(t *testing.T) {
 	home := t.TempDir()
 	writeClaudeCredentialsFile(t, home, "")
 
-	if claudeCLILoginPresent(context.Background(), home) {
+	if claudeCLILoginPresent(context.Background(), filepath.Join(home, ".claude")) {
 		t.Error("want present=false for a zero-byte credentials file")
 	}
 }

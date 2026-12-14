@@ -189,7 +189,10 @@ func authLogin() {
 			os.Exit(1)
 		}
 	}
-	dir := filepath.Join(os.Getenv("HOME"), ".claude")
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(os.Getenv("HOME"), ".claude")
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		os.Exit(4)
 	}

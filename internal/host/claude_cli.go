@@ -30,12 +30,25 @@ const claudeKeychainProbeTimeout = 3 * time.Second
 // would race with unrelated t.Parallel() tests that spawn git).
 var lookPath = exec.LookPath
 
+// EnvClaudeConfigDir relocates the claude CLI's config directory, and
+// with it the credentials file, away from ~/.claude.
+const EnvClaudeConfigDir = "CLAUDE_CONFIG_DIR"
+
+// claudeConfigDir is the directory the spawned claude keeps its
+// credentials file in.
+func (a *AuthManager) claudeConfigDir() string {
+	if dir := a.lookupEnv(EnvClaudeConfigDir); dir != "" {
+		return dir
+	}
+	return filepath.Join(a.homeDir, ".claude")
+}
+
 // claudeCLILoginPresent reports whether the machine's claude CLI has a
 // stored login the spawned claude would pick up on its own. False on
 // any probe failure — for the status fallback that's an ordinary "no
 // credential here", not a fault to surface.
-func claudeCLILoginPresent(ctx context.Context, homeDir string) bool {
-	if claudeCredentialsFileExists(homeDir) {
+func claudeCLILoginPresent(ctx context.Context, configDir string) bool {
+	if claudeCredentialsFileExists(configDir) {
 		return true
 	}
 	return claudeKeychainEntryExists(ctx)
@@ -44,8 +57,8 @@ func claudeCLILoginPresent(ctx context.Context, homeDir string) bool {
 // claudeCredentialsFileExists checks the claude CLI's file-based
 // credential store (Linux, and macOS setups predating Keychain use).
 // Stat-only: presence and non-emptiness, never the contents.
-func claudeCredentialsFileExists(homeDir string) bool {
-	fi, err := os.Stat(filepath.Join(homeDir, ".claude", ".credentials.json"))
+func claudeCredentialsFileExists(configDir string) bool {
+	fi, err := os.Stat(filepath.Join(configDir, ".credentials.json"))
 	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
 }
 

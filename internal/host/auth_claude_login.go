@@ -39,14 +39,19 @@ type claudeLoginSession struct {
 }
 
 // startClaudeLogin spawns the CLI on plain pipes; it needs no terminal.
-func startClaudeLogin(homeDir string) (*claudeLoginSession, error) {
+// configDir is the CLAUDE_CONFIG_DIR override, empty for the default.
+func startClaudeLogin(homeDir, configDir string) (*claudeLoginSession, error) {
 	// Session lifetime is gated by close(), not by a request context.
 	runCtx, cancel := context.WithCancel(context.Background())
 
 	cmd := exec.CommandContext(runCtx, claudeBinary, "auth", "login")
 	// Env-borne auth would outrank the stored login this flow creates.
-	env := scrubEnv(os.Environ(), EnvClaudeCodeOAuthToken, EnvAnthropicAPIKey, EnvAnthropicAuthToken, EnvHome)
-	cmd.Env = append(env, EnvHome+"="+homeDir)
+	env := scrubEnv(os.Environ(), EnvClaudeCodeOAuthToken, EnvAnthropicAPIKey, EnvAnthropicAuthToken, EnvHome, EnvClaudeConfigDir)
+	env = append(env, EnvHome+"="+homeDir)
+	if configDir != "" {
+		env = append(env, EnvClaudeConfigDir+"="+configDir)
+	}
+	cmd.Env = env
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

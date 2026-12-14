@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func TestAuthManager_LocalClaudeLogin_SelfCompletes(t *testing.T) {
 	if tok := a.AnthropicOAuthToken(); tok != "" {
 		t.Errorf("local login must not store a clank token, got %q", tok)
 	}
-	if !claudeCredentialsFileExists(dir) {
+	if !claudeCredentialsFileExists(filepath.Join(dir, ".claude")) {
 		t.Error("claude login was not stored under the host's home")
 	}
 	infos, err := a.ListProviders(context.Background(), "")
@@ -93,8 +94,55 @@ func TestStartClaudeLogin_MissingCLI(t *testing.T) {
 	claudeBinary = "clank-test-no-such-claude-binary"
 	t.Cleanup(func() { claudeBinary = prev })
 
-	if _, err := startClaudeLogin(t.TempDir()); !errors.Is(err, ErrClaudeCLIUnavailable) {
+	if _, err := startClaudeLogin(t.TempDir(), ""); !errors.Is(err, ErrClaudeCLIUnavailable) {
 		t.Fatalf("startClaudeLogin error = %v, want ErrClaudeCLIUnavailable", err)
+	}
+}
+
+// The CLI stores its login under CLAUDE_CONFIG_DIR when set; looking
+// only in ~/.claude reported a completed sign-in as incomplete.
+func TestAuthManager_LocalClaudeLogin_CustomConfigDir(t *testing.T) {
+	t.Setenv("FAKE_MODE", "self-complete")
+	withoutKeychain(t)
+	a, home := newLocalLoginAuthManager(t)
+	configDir := filepath.Join(t.TempDir(), "claude-config")
+	a.lookupEnv = mapEnv(map[string]string{EnvClaudeConfigDir: configDir})
+
+	start, err := a.StartOAuthCodeFlow(context.Background(), ProviderAnthropicClaudeCode)
+	if err != nil {
+		t.Fatalf("StartOAuthCodeFlow: %v", err)
+	}
+	if !waitForFlowState(t, a, start.FlowID, agent.DeviceFlowSuccess, 5*time.Second) {
+		st, _ := a.GetFlowStatus(context.Background(), start.FlowID)
+		t.Fatalf("flow never reached success; last state=%v err=%q", st.State, st.Error)
+	}
+	if !claudeCredentialsFileExists(configDir) {
+		t.Error("login not stored in the custom config dir")
+	}
+	if claudeCredentialsFileExists(filepath.Join(home, ".claude")) {
+		t.Error("login leaked into the default config dir")
+	}
+}
+
+// A clank-stored credential is injected ahead of the CLI's own login,
+// so a stale one would make the fresh sign-in a no-op.
+func TestAuthManager_LocalClaudeLogin_ClearsStoredCredential(t *testing.T) {
+	t.Setenv("FAKE_MODE", "self-complete")
+	a, _ := newLocalLoginAuthManager(t)
+	if err := a.writeAnthropicCredential(ProviderAnthropicClaudeCode, "sk-ant-oat01-stale"); err != nil {
+		t.Fatalf("seed stored credential: %v", err)
+	}
+
+	start, err := a.StartOAuthCodeFlow(context.Background(), ProviderAnthropicClaudeCode)
+	if err != nil {
+		t.Fatalf("StartOAuthCodeFlow: %v", err)
+	}
+	if !waitForFlowState(t, a, start.FlowID, agent.DeviceFlowSuccess, 5*time.Second) {
+		st, _ := a.GetFlowStatus(context.Background(), start.FlowID)
+		t.Fatalf("flow never reached success; last state=%v err=%q", st.State, st.Error)
+	}
+	if env := a.AnthropicEnv(); env != nil {
+		t.Errorf("stored credential still injected after local login: %v", env)
 	}
 }
 
