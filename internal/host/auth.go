@@ -727,7 +727,7 @@ func (a *AuthManager) trackOAuthCodeFlow(sess authCodeSession, verificationURL s
 			cur.codeSession = nil
 		}
 		a.flowMu.Unlock()
-		a.transition(flowID, agent.DeviceFlowSuccess, "")
+		a.finishFlowIfActive(flowID, agent.DeviceFlowSuccess, "")
 	}()
 
 	return agent.DeviceFlowStart{

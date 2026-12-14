@@ -65,7 +65,7 @@ func startClaudeLogin(homeDir string) (*claudeLoginSession, error) {
 		_ = pr.Close()
 		_ = pw.Close()
 		if errors.Is(err, exec.ErrNotFound) {
-			return nil, ErrSetupTokenUnavailable
+			return nil, ErrClaudeCLIUnavailable
 		}
 		return nil, err
 	}

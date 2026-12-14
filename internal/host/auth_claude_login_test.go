@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -72,10 +73,28 @@ func TestAuthManager_LocalClaudeLogin_SelfCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListProviders: %v", err)
 	}
+	found := false
 	for _, info := range infos {
-		if info.ProviderID == ProviderAnthropicClaudeCode && !info.Connected {
+		if info.ProviderID != ProviderAnthropicClaudeCode {
+			continue
+		}
+		found = true
+		if !info.Connected {
 			t.Error("provider not reported connected after local login")
 		}
+	}
+	if !found {
+		t.Error("Claude subscription provider missing from ListProviders")
+	}
+}
+
+func TestStartClaudeLogin_MissingCLI(t *testing.T) {
+	prev := claudeBinary
+	claudeBinary = "clank-test-no-such-claude-binary"
+	t.Cleanup(func() { claudeBinary = prev })
+
+	if _, err := startClaudeLogin(t.TempDir()); !errors.Is(err, ErrClaudeCLIUnavailable) {
+		t.Fatalf("startClaudeLogin error = %v, want ErrClaudeCLIUnavailable", err)
 	}
 }
 

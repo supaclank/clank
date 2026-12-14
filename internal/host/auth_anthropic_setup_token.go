@@ -236,6 +236,6 @@ func (s *setupTokenSession) close() {
 	_ = s.cmd.Wait()
 }
 
-// ErrSetupTokenUnavailable is returned when the `claude` CLI is
-// missing on PATH. Mux maps this to a 503.
-var ErrSetupTokenUnavailable = errors.New("claude CLI not installed; cannot run setup-token")
+// ErrClaudeCLIUnavailable is returned when the `claude` CLI is
+// missing on PATH.
+var ErrClaudeCLIUnavailable = errors.New("claude CLI not installed")
