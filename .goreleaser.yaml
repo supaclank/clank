@@ -112,9 +112,9 @@ homebrew_casks:
     # recipe until we notarize).
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", staged_path.to_s]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}"]
           end
     caveats: |
       Push-to-talk dictation in `clank preview` needs the optional voice
