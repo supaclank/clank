@@ -50,6 +50,9 @@ func showConnectUI(ctx context.Context, client *daemonclient.Client, backend age
 	}
 
 	result := model.Result()
+	if result.ErrorMessage != "" {
+		return result, fmt.Errorf("connect: %s", result.ErrorMessage)
+	}
 	if result.IsConnected {
 		if err := adoptDefaultBackend(result.Backend, out); err != nil {
 			return result, err

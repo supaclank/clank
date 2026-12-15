@@ -36,6 +36,8 @@ type ConnectResult struct {
 	IsAllowed    bool
 	IsConnected  bool
 	ProviderName string
+	// ErrorMessage is set when the run ended on the error screen.
+	ErrorMessage string
 }
 
 // connectPhase tracks the allow, detection, and authentication flow. The
@@ -128,6 +130,9 @@ func (m *ConnectModel) Result() ConnectResult {
 		m.result.IsAllowed = true
 		m.result.IsConnected = true
 		m.result.ProviderName = m.providerAuth.activeProvider.DisplayName
+	}
+	if m.phase == connectPhaseError {
+		m.result.ErrorMessage = m.errMsg
 	}
 	return m.result
 }
