@@ -69,9 +69,7 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 	result, err := showConnectUI(ctx, client, backendFlag, in, out)
 	if err != nil {
 		fmt.Fprintf(out, "Could not connect an agent: %v\n", err)
-		return agentNotConnected
-	}
-	if result.IsConnected {
+	} else if result.IsConnected {
 		fmt.Fprintf(out, "Allowed %s.\n", result.Backend)
 		return agentConnected
 	}
@@ -79,6 +77,9 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 	// may have been connected earlier in the same run.
 	if readAgentConnectState(ctx, client, backendFlag) == agentConnected {
 		return agentConnected
+	}
+	if err != nil {
+		return agentNotConnected
 	}
 	return agentConnectDeclined
 }

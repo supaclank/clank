@@ -248,8 +248,8 @@ func TestConnectModel_CatalogErrorIsShown(t *testing.T) {
 	if !strings.Contains(m.body(), errCatalogUnreachable.Error()) {
 		t.Errorf("view does not surface the failure:\n%s", m.body())
 	}
-	if got := m.Result().ErrorMessage; got == "" {
-		t.Error("a run that ended on the error screen must report its error to the CLI")
+	if got := m.Result().ErrorMessage; got != errCatalogUnreachable.Error() {
+		t.Errorf("ErrorMessage = %q, want %q", got, errCatalogUnreachable.Error())
 	}
 }
 
