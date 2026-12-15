@@ -16,6 +16,7 @@ import (
 	"github.com/supaclank/clank/internal/config"
 	daemonclient "github.com/supaclank/clank/internal/daemonclient"
 	"github.com/supaclank/clank/internal/host"
+	"github.com/supaclank/clank/internal/tui"
 )
 
 // connectProviderListTimeout caps the catalog read that decides whether
@@ -68,10 +69,10 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 	}
 
 	result, err := showConnectUI(ctx, client, backendFlag, in, out)
-	if result.IsCanceled {
+	switch classifyConnectUIResult(result, err) {
+	case connectUIDeclined:
 		return agentConnectDeclined, ""
-	}
-	if err != nil && (result.ErrorMessage != "" || !result.IsConnected) {
+	case connectUIFailed:
 		fmt.Fprintf(out, "Could not connect an agent: %v\n", err)
 		// The error is the last harness reviewed; another one may have
 		// been connected earlier in the same run.
@@ -81,11 +82,32 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 		// Connected, but the default could not be saved: still use it.
 		fmt.Fprintf(out, "warning: %v\n", err)
 	}
-	if !result.IsConnected {
-		return agentConnectDeclined, ""
-	}
 	fmt.Fprintf(out, "Allowed %s.\n", result.Backend)
 	return agentConnected, result.Backend
+}
+
+// connectUIOutcome is how a finished connect UI run ended.
+type connectUIOutcome int
+
+const (
+	connectUIDeclined connectUIOutcome = iota
+	connectUIFailed
+	connectUIConnected
+)
+
+// classifyConnectUIResult reads showConnectUI's return. A cancel wins
+// over any error, and a connected run whose only error is a failed
+// default save still counts as connected.
+func classifyConnectUIResult(result tui.ConnectResult, err error) connectUIOutcome {
+	switch {
+	case result.IsCanceled:
+		return connectUIDeclined
+	case err != nil && (result.ErrorMessage != "" || !result.IsConnected):
+		return connectUIFailed
+	case !result.IsConnected:
+		return connectUIDeclined
+	}
+	return connectUIConnected
 }
 
 // readAgentConnectState reports whether any allowed backend (only

@@ -23,6 +23,7 @@ import (
 	"github.com/supaclank/clank/internal/host"
 	"github.com/supaclank/clank/internal/host/hosttest"
 	hostmux "github.com/supaclank/clank/internal/host/mux"
+	"github.com/supaclank/clank/internal/tui"
 	"github.com/supaclank/clank/pkg/auth"
 	"github.com/supaclank/clank/pkg/gateway"
 	"github.com/supaclank/clank/pkg/provisioner"
@@ -334,6 +335,40 @@ func TestOfferPreviewAgentConnect_RejectsUnknownBackend(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not-an-agent") {
 		t.Errorf("error does not name the bad value: %v", err)
+	}
+}
+
+// The connect UI can end with a result and an error at once; which one
+// decides the preview's next step is easy to get backwards.
+func TestClassifyConnectUIResult(t *testing.T) {
+	t.Parallel()
+	saveErr := errors.New("save default backend: read-only file system")
+	connected := tui.ConnectResult{Backend: agent.BackendClaudeCode, IsAllowed: true, IsConnected: true}
+	canceledAfterConnect := connected
+	canceledAfterConnect.IsCanceled = true
+	failedAfterConnect := connected
+	failedAfterConnect.ErrorMessage = "allow harness: boom"
+
+	cases := map[string]struct {
+		result tui.ConnectResult
+		err    error
+		want   connectUIOutcome
+	}{
+		"connected":                             {connected, nil, connectUIConnected},
+		"connected but default save failed":     {connected, saveErr, connectUIConnected},
+		"canceled":                              {tui.ConnectResult{IsCanceled: true}, nil, connectUIDeclined},
+		"canceled wins over a failed save":      {canceledAfterConnect, saveErr, connectUIDeclined},
+		"ended with nothing connected":          {tui.ConnectResult{}, nil, connectUIDeclined},
+		"program error":                         {tui.ConnectResult{}, errors.New("run connect: boom"), connectUIFailed},
+		"error screen after an earlier connect": {failedAfterConnect, errors.New("connect: allow harness: boom"), connectUIFailed},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := classifyConnectUIResult(tc.result, tc.err); got != tc.want {
+				t.Errorf("classifyConnectUIResult(%+v, %v) = %v, want %v", tc.result, tc.err, got, tc.want)
+			}
+		})
 	}
 }
 
