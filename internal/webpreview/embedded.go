@@ -18,6 +18,7 @@ const (
 	SettingsPath      = "/__clank/settings.js"
 	SourceControlPath = "/__clank/sourcecontrol.js"
 	BoxPosPath        = "/__clank/boxpos.js"
+	CommentPosPath    = "/__clank/commentpos.js"
 	LauncherPath      = "/__clank/launcher.js"
 	ResizePath        = "/__clank/resize.js"
 	WorkletPath       = "/__clank/worklet.js"
@@ -54,6 +55,7 @@ var overlayModules = map[string][]byte{
 	SettingsPath:      settingsJS,
 	SourceControlPath: sourceControlJS,
 	BoxPosPath:        boxPosJS,
+	CommentPosPath:    commentPosJS,
 	LauncherPath:      launcherJS,
 	ResizePath:        resizeJS,
 	TopLayerPath:      topLayerJS,
