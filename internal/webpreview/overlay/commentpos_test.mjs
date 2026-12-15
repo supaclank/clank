@@ -59,21 +59,21 @@ test('a viewport narrower than the popover keeps its left edge visible', () => {
 test('a small element is its own anchor', () => {
   const rect = { left: 100, top: 200, bottom: 240, width: 120, height: 40 };
   const offset = elementAnchorOffset({ rect, pointer: { x: 150, y: 220 }, viewport });
-  assert.deepEqual(offset, { x: null, y: null });
+  assert.deepEqual(offset, { x: null, y: null, clearance: 0 });
   assert.deepEqual(elementAnchorRect(rect, offset), { left: 100, top: 200, bottom: 240 });
 });
 
 test('a wide element anchors horizontally at the click', () => {
   const rect = { left: 0, top: 200, bottom: 240, width: POINTER_ANCHOR_MIN_WIDTH + 1, height: 40 };
   const offset = elementAnchorOffset({ rect, pointer: { x: 500, y: 220 }, viewport });
-  assert.deepEqual(offset, { x: 500, y: null });
+  assert.deepEqual(offset, { x: 500, y: null, clearance: 0 });
   assert.deepEqual(elementAnchorRect(rect, offset), { left: 500, top: 200, bottom: 240 });
 });
 
 test('a tall element anchors vertically at the click and follows a scroll', () => {
   const rect = { left: 100, top: 0, bottom: 2000, width: 300, height: 2000 };
   const offset = elementAnchorOffset({ rect, pointer: { x: 150, y: 300 }, viewport });
-  assert.deepEqual(offset, { x: null, y: 300 });
+  assert.deepEqual(offset, { x: null, y: 300, clearance: 0 });
   const scrolled = { ...rect, top: -250, bottom: 1750 };
   assert.deepEqual(elementAnchorRect(scrolled, offset), { left: 100, top: 50, bottom: 50 });
 });
@@ -84,11 +84,27 @@ test('an anchor is offscreen only when fully outside the viewport', () => {
   assert.equal(isAnchorOffscreen({ top: -10, bottom: 5 }, viewport), false);
 });
 
-test('a group comment anchors under the cursor, not at an element edge', () => {
+test('a group comment anchors at the cursor and follows a scroll', () => {
   const rect = { left: 100, top: 200, bottom: 240, width: 120, height: 40 };
   const offset = pointerAnchorOffset({ rect, pointer: { x: 130, y: 215 } });
-  const y = 215 + POINTER_CLEARANCE;
-  assert.deepEqual(elementAnchorRect(rect, offset), { left: 130, top: y, bottom: y });
+  assert.deepEqual(elementAnchorRect(rect, offset), {
+    left: 130, top: 215 - POINTER_CLEARANCE, bottom: 215 + POINTER_CLEARANCE,
+  });
   const scrolled = { ...rect, top: 100, bottom: 140 };
-  assert.deepEqual(elementAnchorRect(scrolled, offset), { left: 130, top: y - 100, bottom: y - 100 });
+  assert.equal(elementAnchorRect(scrolled, offset).top, 115 - POINTER_CLEARANCE);
+});
+
+test('a cursor-anchored popover clears the cursor on either side', () => {
+  const rect = { left: 100, top: 700, bottom: 740, width: 120, height: 40 };
+  const below = { x: 130, y: 300 };
+  const placedBelow = placeCommentPopover({
+    anchor: elementAnchorRect(rect, pointerAnchorOffset({ rect, pointer: below })), size, viewport,
+  });
+  assert.equal(placedBelow.top, below.y + POINTER_CLEARANCE + COMMENT_ANCHOR_GAP);
+  const nearFloor = { x: 130, y: 780 };
+  const placedAbove = placeCommentPopover({
+    anchor: elementAnchorRect(rect, pointerAnchorOffset({ rect, pointer: nearFloor })), size, viewport,
+  });
+  assert.equal(placedAbove.placement, COMMENT_PLACEMENT.ABOVE);
+  assert.equal(placedAbove.top + size.height, nearFloor.y - POINTER_CLEARANCE - COMMENT_ANCHOR_GAP);
 });

@@ -122,9 +122,17 @@
     scrollTo(0, 2000);
     await sleep(50);
     click(chips()[0]);
-    await sleep(900); // smooth scroll settles
+    const inView = (r) => r.top >= 0 && r.bottom <= innerHeight;
+    const scrollDeadline = performance.now() + 5000;
+    let settledTop = NaN; // smooth scroll has settled once the element stops moving in view
+    while (performance.now() < scrollDeadline) {
+      const r = first.getBoundingClientRect();
+      if (inView(r) && r.top === settledTop) break;
+      settledTop = r.top;
+      await sleep(100);
+    }
     const jumped = first.getBoundingClientRect();
-    check(jumped.top >= 0 && jumped.bottom <= innerHeight, 'Clicking a pill must scroll its element into view.');
+    check(inView(jumped), 'Clicking a pill must scroll its element into view.');
     box = popover.getBoundingClientRect();
     check(isOpen() && input.value === 'same color for all three' && Math.abs(box.top - jumped.bottom - 8) < 1,
       `Clicking a pill must open its comment at the element (got top ${box.top}, element bottom ${jumped.bottom}).`);

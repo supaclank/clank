@@ -38,28 +38,30 @@ export const placeCommentPopover = ({ anchor, size, viewport }) => {
 export const elementAnchorOffset = ({ rect, pointer, viewport }) => ({
   x: rect.width > POINTER_ANCHOR_MIN_WIDTH ? pointer.x - rect.left : null,
   y: rect.height > viewport.height * POINTER_ANCHOR_VIEWPORT_HEIGHT_RATIO ? pointer.y - rect.top : null,
+  clearance: 0,
 });
 
-// Air between the cursor and a popover opened at it.
+// WHOLE_ELEMENT_ANCHOR anchors at the element's own box on both axes.
+export const WHOLE_ELEMENT_ANCHOR = Object.freeze({ x: null, y: null, clearance: 0 });
+
+// Air kept around the cursor by a popover opened at it, above or below.
 export const POINTER_CLEARANCE = 12;
 
-// pointerAnchorOffset anchors the popover just under the cursor rather
-// than at any one element: a group comment belongs to no single member.
+// pointerAnchorOffset anchors the popover at the cursor rather than at
+// any one element: a group comment belongs to no single member.
 // Relative to `rect` so the anchor still follows the page on scroll.
 export const pointerAnchorOffset = ({ rect, pointer }) => ({
   x: pointer.x - rect.left,
-  y: pointer.y - rect.top + POINTER_CLEARANCE,
+  y: pointer.y - rect.top,
+  clearance: POINTER_CLEARANCE,
 });
 
 // elementAnchorRect resolves the anchor for the element's current rect.
 export const elementAnchorRect = (rect, offset) => {
   const left = offset.x === null ? rect.left : rect.left + offset.x;
-  const top = offset.y === null ? rect.top : rect.top + offset.y;
-  return {
-    left,
-    top,
-    bottom: offset.y === null ? rect.bottom : top,
-  };
+  if (offset.y === null) return { left, top: rect.top, bottom: rect.bottom };
+  const y = rect.top + offset.y;
+  return { left, top: y - offset.clearance, bottom: y + offset.clearance };
 };
 
 // isAnchorOffscreen reports whether the anchor has scrolled out of view.

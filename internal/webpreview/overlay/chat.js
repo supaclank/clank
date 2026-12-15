@@ -275,6 +275,12 @@ export const composerTextForSend = (typed, chips) => {
   return hasComments(chips) ? COMMENTS_DEFAULT_PROMPT : '';
 };
 
+// commentNumbers maps each commented chip to its number in the context
+// block's "Inline comments" list, so page badges and pills show the
+// number the agent sees.
+export const commentNumbers = (chips) =>
+  new Map(chips.filter((c) => c.comment).map((c, i) => [c, i + 1]));
+
 // chipLabel names a chip in the composer: a text chip's own label, a
 // lone element's source position, or the size of an element group.
 export const chipLabel = (c) => {

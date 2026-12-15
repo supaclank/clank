@@ -8,7 +8,7 @@ import {
   pushPermission, dropPermission, customAllowed, toggleSelection,
   buildAnswers, collectPlanParts, planTextFor, textFromParts,
   upsertTranscriptPart, toolSummary, createStreamPartTracker,
-  buildPreviewContext, chipLabel, composerTextForSend,
+  buildPreviewContext, chipLabel, commentNumbers, composerTextForSend,
   previewGitRef, initialSessionId,
   COMMENTS_DEFAULT_PROMPT,
 } from './chat.js';
@@ -333,7 +333,20 @@ test('buildPreviewContext: one element may belong to several comments', () => {
     ],
   });
   assert.match(ctx, /1\. src\/nav\.jsx:4:5\n   html: <a>Home<\/a>\n   comment: rename to Start/);
-  assert.match(ctx, /2\. group of 2 elements:\n   - src\/nav\.jsx:4:5/);
+  assert.match(ctx, /2\. group of 2 elements:\n   - src\/nav\.jsx:4:5\n     html: <a>Home<\/a>\n   - src\/nav\.jsx:5:5\n     html: <a>Docs<\/a>\n   comment: bolder/);
+});
+
+test('commentNumbers: badges use the number the context block gives each comment', () => {
+  const quote = { label: '“hi”', detail: 'text selection on /', text: 'hi' };
+  const first = { elements: [{ label: 'a', detail: 'a.jsx:1:1', html: '<a>' }], comment: 'one' };
+  const second = { elements: [{ label: 'b', detail: 'b.jsx:2:1', html: '<b>' }], comment: 'two' };
+  const chips = [quote, first, second];
+  const numbers = commentNumbers(chips);
+  assert.equal(numbers.has(quote), false);
+  assert.equal(numbers.get(first), 1);
+  assert.equal(numbers.get(second), 2);
+  const ctx = buildPreviewContext({ chips });
+  assert.match(ctx, /1\. a\.jsx:1:1[\s\S]*2\. b\.jsx:2:1/);
 });
 
 test('chipLabel: text label, lone element position, or group size', () => {

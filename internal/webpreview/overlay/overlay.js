@@ -34,7 +34,7 @@ import {
   createStreamPartTracker,
   questionSuppressesPermission, pushPermission, dropPermission,
   customAllowed, toggleSelection, buildAnswers, collectPlanParts, planTextFor,
-  buildPreviewContext, chipLabel, composerTextForSend,
+  buildPreviewContext, chipLabel, commentNumbers, composerTextForSend,
   previewGitRef, initialSessionId,
 } from './chat.js';
 import { createTranscriptRenderer } from './transcript.js';
@@ -49,7 +49,7 @@ import {
 } from './boxpos.js';
 import {
   COMMENT_PLACEMENT, elementAnchorOffset, elementAnchorRect, isAnchorOffscreen, placeCommentPopover,
-  pointerAnchorOffset,
+  pointerAnchorOffset, WHOLE_ELEMENT_ANCHOR,
 } from './commentpos.js';
 import {
   LAUNCHER_SEEN_PATH, launcherActivity, launcherMorphGeometry, launcherShortcut,
@@ -3011,6 +3011,7 @@ import {
     // would otherwise outlive the chip it points at.
     clearChipCue();
     ui.chips.innerHTML = '';
+    const chipNumbers = commentNumbers(store.chips);
     store.chips.forEach((c, i) => {
       const el = document.createElement('span');
       el.className = 'chip editable' + (c.comment ? ' cmt' : '');
@@ -3021,7 +3022,7 @@ import {
       if (c.elements) {
         const n = document.createElement('span');
         n.className = 'cnum';
-        n.textContent = String(i + 1); // matches the badge on the page
+        n.textContent = String(chipNumbers.get(c)); // matches the badge on the page
         el.append(n);
       }
       const b = document.createElement('b');
@@ -3244,9 +3245,10 @@ import {
       if (!byNode.has(node)) byNode.set(node, { badges: [], isDraft: false });
       return byNode.get(node);
     };
-    store.chips.forEach((chip, i) => {
-      for (const e of chip.elements || []) if (e.node.isConnected) entry(e.node).badges.push({ chip, number: i + 1 });
-    });
+    const numbers = commentNumbers(store.chips);
+    for (const chip of store.chips) {
+      for (const e of chip.elements || []) if (e.node.isConnected) entry(e.node).badges.push({ chip, number: numbers.get(chip) });
+    }
     if (store.draft) for (const e of store.draft.elements) if (e.node.isConnected) entry(e.node).isDraft = true;
     for (const [node, { badges, isDraft }] of byNode) {
       const el = document.createElement('div');
@@ -3618,7 +3620,6 @@ import {
   // Its anchor stays cued while editing: a text chip's range through the
   // pending mark, an element chip through its emphasized marks. Opened
   // from a page badge, the popover follows that element.
-  const WHOLE_ELEMENT_ANCHOR = Object.freeze({ x: null, y: null });
   const editChipComment = (c, rect, anchorNode = null) => {
     commitOpenComment();
     showCommentPopover({
