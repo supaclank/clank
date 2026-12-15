@@ -275,15 +275,39 @@ export const composerTextForSend = (typed, chips) => {
   return hasComments(chips) ? COMMENTS_DEFAULT_PROMPT : '';
 };
 
-// chipContextLines serializes one chip: its anchor (element source /
-// dom path, or the quoted text selection), then the user's comment.
-const chipContextLines = (c, i) => {
-  const lines = [`${i + 1}. ${c.detail}`];
-  if (c.text) {
-    lines.push('   selected text:');
+// commentNumbers maps each commented chip to its number in the context
+// block's "Inline comments" list, so page badges and pills show the
+// number the agent sees.
+export const commentNumbers = (chips) =>
+  new Map(chips.filter((c) => c.comment).map((c, i) => [c, i + 1]));
+
+// chipLabel names a chip in the composer: a text chip's own label, a
+// lone element's source position, or the size of an element group.
+export const chipLabel = (c) => {
+  if (!c.elements) return c.label;
+  return c.elements.length === 1 ? c.elements[0].label : `${c.elements.length} elements`;
+};
+
+// chipAnchorLines serializes what a chip points at: one element, a group
+// of elements sharing the comment, or a quoted text selection.
+const chipAnchorLines = (c, i) => {
+  if (!c.elements) {
+    const lines = [`${i + 1}. ${c.detail}`, '   selected text:'];
     for (const l of String(c.text).split('\n')) lines.push('   > ' + l);
+    return lines;
   }
-  if (c.html) lines.push(`   html: ${c.html}`);
+  if (c.elements.length === 1) {
+    const [e] = c.elements;
+    return [`${i + 1}. ${e.detail}`, `   html: ${e.html}`];
+  }
+  const lines = [`${i + 1}. group of ${c.elements.length} elements:`];
+  for (const e of c.elements) lines.push(`   - ${e.detail}`, `     html: ${e.html}`);
+  return lines;
+};
+
+// chipContextLines serializes one chip: its anchor, then the user's comment.
+const chipContextLines = (c, i) => {
+  const lines = chipAnchorLines(c, i);
   if (c.comment) {
     const parts = String(c.comment).split('\n');
     lines.push(`   comment: ${parts[0]}`);

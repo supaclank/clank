@@ -60,6 +60,11 @@ var sourceControlJS []byte
 //go:embed overlay/boxpos.js
 var boxPosJS []byte
 
+// commentPosJS is the overlay's pure comment-popover placement module.
+//
+//go:embed overlay/commentpos.js
+var commentPosJS []byte
+
 // launcherJS owns the overlay launcher's pure presentation state.
 //
 //go:embed overlay/launcher.js

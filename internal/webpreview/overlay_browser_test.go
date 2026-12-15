@@ -14,11 +14,25 @@ import (
 
 func TestOverlayFrameFocus(t *testing.T) {
 	t.Parallel()
+	runOverlayBrowserFixture(t, "testdata/overlay-focus.html")
+}
+
+// A selection must outlive select mode, take one comment for the whole
+// group, and let an element belong to several comments.
+func TestOverlayElementComment(t *testing.T) {
+	t.Parallel()
+	runOverlayBrowserFixture(t, "testdata/overlay-element-comment.html")
+}
+
+// runOverlayBrowserFixture loads a self-checking fixture page in headless
+// Chrome against the real overlay modules and fails on its reported errors.
+func runOverlayBrowserFixture(t *testing.T, fixturePath string) {
+	t.Helper()
 	chrome, err := exec.LookPath("google-chrome")
 	if err != nil {
 		t.Skip("google-chrome not installed; skipping overlay browser test")
 	}
-	fixture, err := os.ReadFile("testdata/overlay-focus.html")
+	fixture, err := os.ReadFile(fixturePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +83,7 @@ func TestOverlayFrameFocus(t *testing.T) {
 		cancel()
 		<-exited
 		if result != "PASS" {
-			t.Fatalf("overlay focus checks failed:\n%s", result)
+			t.Fatalf("%s checks failed:\n%s", fixturePath, result)
 		}
 	case err := <-exited:
 		t.Fatalf("Chrome exited without a test result: %v\n%s", err, stderr.String())

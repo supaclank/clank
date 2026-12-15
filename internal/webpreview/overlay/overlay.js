@@ -34,7 +34,7 @@ import {
   createStreamPartTracker,
   questionSuppressesPermission, pushPermission, dropPermission,
   customAllowed, toggleSelection, buildAnswers, collectPlanParts, planTextFor,
-  buildPreviewContext, composerTextForSend,
+  buildPreviewContext, chipLabel, commentNumbers, composerTextForSend,
   previewGitRef, initialSessionId,
 } from './chat.js';
 import { createTranscriptRenderer } from './transcript.js';
@@ -47,6 +47,10 @@ import {
 import {
   clampTranslateToViewport, followTranslateTarget, parseStoredBoxIntent, resizeOwesClamp,
 } from './boxpos.js';
+import {
+  COMMENT_PLACEMENT, elementAnchorOffset, elementAnchorRect, isAnchorOffscreen, placeCommentPopover,
+  pointerAnchorOffset, WHOLE_ELEMENT_ANCHOR,
+} from './commentpos.js';
 import {
   LAUNCHER_SEEN_PATH, launcherActivity, launcherMorphGeometry, launcherShortcut,
   shouldShowLauncherCoachmark,
@@ -164,7 +168,8 @@ import {
     agent: 'idle', // idle | thinking | working | done | error
     inspect: false,
     crop: false, // screenshot crop layer is up
-    chips: [], // [{label, detail, html?, text?, comment?, range?, node?}] — comment = inline comment pinned to the anchor; node dedupes ⌘-selected elements
+    chips: [], // text chip {label, detail, text, range?, comment?} | element chip {elements: [{label, detail, html, node}], comment?} — comment = inline comment pinned to the anchor
+    draft: null, // {elements, offsets: Map(node → click offset)} — the element selection being built, not yet a chip
     images: [], // staged image attachments [{dataURL, mime, filename, label, w, h}]
     msgs: [], // ordered text, thinking, and merged tool transcript rows
     expandedTranscript: new Set(), // ids of open thinking/tool detail cards
@@ -1260,8 +1265,10 @@ import {
   const send = async () => {
     // Comment-only submits are real sends: the default instruction rides
     // with the inline comments when the composer is empty.
+    if (store.sending) return;
+    commitOpenComment(); // a selection still being commented rides this send
     const text = composerTextForSend(ui.input.value, store.chips);
-    if (!text || store.sending) return;
+    if (!text) return;
     hideCommentPopover();
     const full = text + buildContext();
     // Staged images ride as inline data: attachments — resolveAttachments
@@ -2337,20 +2344,48 @@ import {
   kbd { font-family:inherit; background:#f3f4f6; border:1px solid #e5e7eb; padding:0 4px; border-radius:4px; color:#6b7280; }
   .hl { position:fixed; pointer-events:none; border:1.5px solid #60a5fa; background:#3b82f61f;
     border-radius:3px; display:none; }
-  .hla { position:fixed; pointer-events:none; border:1.5px solid #6366f1; background:rgba(99,102,241,.10);
-    border-radius:3px; }
+  /* selection marks: every element of a pending selection or an attached
+     chip stays outlined until sent or removed; the badge numbers its chip */
+  .hla { position:fixed; pointer-events:none; border:1.5px solid #6366f1; background:rgba(99,102,241,.08);
+    border-radius:3px; transition:background .12s ease, box-shadow .12s ease; }
+  .hla.draft { border-style:dashed; background:rgba(99,102,241,.14); }
+  .hla.cmt { border-color:#f59e0b; background:rgba(245,158,11,.08); }
+  .hla.hot { background:rgba(99,102,241,.22); box-shadow:0 0 0 3px rgba(99,102,241,.25); }
+  .hla.cmt.hot { background:rgba(245,158,11,.20); box-shadow:0 0 0 3px rgba(245,158,11,.28); }
+  .hla .hlbs { position:absolute; left:-9px; top:-9px; display:flex; gap:2px; }
+  .hlb { all:unset; pointer-events:auto; cursor:pointer; min-width:16px; height:16px; padding:0 3px;
+    box-sizing:border-box; border-radius:999px; background:#6366f1; color:#fff; font-size:10px;
+    font-weight:700; line-height:16px; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.25);
+    transition:transform .12s ease; }
+  .hlb.cmt { background:#f59e0b; }
+  .hlb:hover { transform:scale(1.15); }
+  .chip .cnum { min-width:14px; height:14px; padding:0 3px; box-sizing:border-box; border-radius:999px;
+    background:#6366f1; color:#fff; font-size:9px; font-weight:700; line-height:14px; text-align:center; }
+  .chip.cmt .cnum { background:#f59e0b; }
   .hll { position:fixed; pointer-events:none; background:#111318; color:#c7d2fe; font-size:11px;
     padding:2px 7px; border-radius:6px; border:1px solid #3a3b42; display:none; white-space:nowrap; }
-  /* inline comment popover — appears at a text selection or a chip
-     click so the instruction lands where you look */
-  .cpop { position:fixed; display:none; width:300px; max-width:calc(100vw - 16px); pointer-events:auto;
+  /* inline comment popover — appears at a text selection, a picked
+     element or a chip click so the instruction lands where you look.
+     Always laid out (never display:none) so it can fade out and be measured. */
+  .cpop { position:fixed; width:300px; max-width:calc(100vw - 16px);
+    visibility:hidden; opacity:0; pointer-events:none; transform-origin:top left;
+    transition:opacity .12s ease, visibility 0s .12s;
     background:rgba(255,255,255,.96); border:1.5px solid #e5e7eb; border-radius:12px;
     box-shadow:0 10px 36px rgba(0,0,0,.2); padding:12px 14px 10px; backdrop-filter:blur(14px); }
-  .cpop.show { display:block; }
+  .cpop.show { visibility:visible; opacity:1; pointer-events:auto; transition:opacity .12s ease; }
+  .cpop.above { transform-origin:bottom left; }
+  /* parked: out of the way while select mode adds to its selection;
+     opacity (not visibility) so the input keeps focus and its draft */
+  .cpop.show.parked { opacity:0; pointer-events:none; }
+  .cpop .cpop-f { display:flex; align-items:center; justify-content:space-between; margin-top:6px; }
+  .cpop .cpop-rm { all:unset; cursor:pointer; font-size:10px; color:#9ca3af; display:none; }
+  .cpop .cpop-rm:hover { color:#dc2626; }
+  .cpop.editing .cpop-rm { display:block; }
+  @media (prefers-reduced-motion: reduce) { .cpop, .cpop.show, .hla, .hlb { transition:none; } }
   /* overrides of the shared textarea rule: no inner padding (the popover
      pads), one-row start, grows with the comment like the composer */
   .cpop textarea { font-size:12.5px; padding:0; min-height:18px; max-height:96px; display:block; }
-  .cpop .cpop-h { font-size:10px; color:#9ca3af; margin-top:6px; }
+  .cpop .cpop-h { font-size:10px; color:#9ca3af; }
   .chip.cmt { background:#fffbeb; border-color:#f59e0bb3; color:#92400e; }
   .chip .ctext { font-weight:400; color:#6b7280; overflow:hidden; text-overflow:ellipsis;
     white-space:nowrap; max-width:150px; }
@@ -2428,8 +2463,8 @@ import {
     <div class="save-actions"><button class="cancel">Cancel</button><button class="confirm" disabled>Save</button></div>
   </div>
 </div>
-<div class="hl"></div><div class="hll"></div><div class="hla chiphl" style="display:none"></div>
-<div class="cpop"><textarea class="cpop-in" rows="1"></textarea><div class="cpop-h"><kbd>Enter</kbd> add · <kbd>Esc</kbd> dismiss</div></div>
+<div class="hl"></div><div class="hll"></div>
+<div class="cpop"><textarea class="cpop-in" rows="1"></textarea><div class="cpop-f"><div class="cpop-h"></div><button class="cpop-rm">Remove</button></div></div>
 <div class="crop">
   <div class="crop-dim"></div>
   <div class="crop-sel"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
@@ -2456,8 +2491,8 @@ import {
     sc: $('.sc'), scChip: $('.scchip'), scText: $('.sctext'),
     saveProfile: $('.save-profile'), saveProfileName: $('.save-profile-name'),
     saveProfileCancel: $('.save-actions .cancel'), saveProfileConfirm: $('.save-actions .confirm'),
-    send: $('.send'), hl: $('.hl'), hll: $('.hll'), chipHl: $('.chiphl'), toast: $('.toast'),
-    cpop: $('.cpop'), cpopIn: $('.cpop-in'), cpopHint: $('.cpop-h'),
+    send: $('.send'), hl: $('.hl'), hll: $('.hll'), toast: $('.toast'),
+    cpop: $('.cpop'), cpopIn: $('.cpop-in'), cpopHint: $('.cpop-h'), cpopRemove: $('.cpop-rm'),
     shot: $('.shot'), att: $('.att'), file: $('.file'),
     crop: $('.crop'), cropDim: $('.crop-dim'), cropSel: $('.crop-sel'),
     cropBar: $('.crop-bar'), cropAdd: $('.crop-add'), cropX: $('.crop-bar .crop-x'), cropX0: $('.crop-x0'),
@@ -2976,15 +3011,22 @@ import {
     // would otherwise outlive the chip it points at.
     clearChipCue();
     ui.chips.innerHTML = '';
+    const chipNumbers = commentNumbers(store.chips);
     store.chips.forEach((c, i) => {
       const el = document.createElement('span');
       el.className = 'chip editable' + (c.comment ? ' cmt' : '');
-      el.title = c.detail + (c.comment ? ' — ' + c.comment : '') + ' (click to edit the comment)';
-      el.onclick = () => editChipComment(c, el.getBoundingClientRect());
+      el.title = chipDetail(c) + (c.comment ? ' — ' + c.comment : '') + ' (click to edit the comment)';
+      el.onclick = () => openChip(c, el);
       el.onmouseenter = () => hoverChipCue(c);
       el.onmouseleave = clearChipCue;
+      if (c.elements) {
+        const n = document.createElement('span');
+        n.className = 'cnum';
+        n.textContent = String(chipNumbers.get(c)); // matches the badge on the page
+        el.append(n);
+      }
       const b = document.createElement('b');
-      b.textContent = c.label;
+      b.textContent = chipLabel(c);
       el.append(b);
       if (c.comment) {
         const s = document.createElement('span');
@@ -2994,12 +3036,13 @@ import {
       }
       const x = document.createElement('button');
       x.textContent = '✕';
-      x.onclick = (e) => { e.stopPropagation(); store.chips.splice(i, 1); clearChipCue(); render(); };
+      x.onclick = (e) => { e.stopPropagation(); removeChip(c); };
       el.append(x);
       ui.chips.appendChild(el);
     });
     syncCommentMarks();
-    syncAttachedBoxes();
+    syncSelectionMarks();
+    syncCommentParked();
     store.images.forEach((s, i) => {
       const el = document.createElement('span');
       el.className = 'chip';
@@ -3176,30 +3219,62 @@ import {
 
   // ---------- inspector -----------------------------------------------------
   let hoverEl = null;
-  // Attached-element outlines: while select mode is held, every element
-  // already in context shows its bounding box, so the ⌘-hold doubles as
-  // a "what have I picked?" view — and clicking an outlined element
-  // deselects it. Rebuilt by render() (chip set changes), repositioned
-  // on scroll/resize while the mode is held.
-  let attachedBoxes = []; // [{el, node}] one fixed-position box per attached element
+  // Selection marks: every element of the pending selection and of each
+  // attached chip stays outlined on the page until sent or removed, so
+  // a selection outlives the ⌘-hold that made it. An element in several
+  // chips carries one badge per chip. Rebuilt by render(), repositioned
+  // whenever the page moves.
+  let selectionMarks = []; // [{el, node, chips}]
+  let hotChip = null; // chip whose marks are emphasized (hovered or being edited)
   const positionAttachedBox = (box, node) => {
     const r = node.getBoundingClientRect();
     Object.assign(box.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   };
-  const repositionAttachedBoxes = () => { for (const b of attachedBoxes) positionAttachedBox(b.el, b.node); };
-  const syncAttachedBoxes = () => {
-    for (const b of attachedBoxes) b.el.remove();
-    attachedBoxes = [];
-    if (!store.inspect) return;
-    for (const c of store.chips) {
-      if (!c.node || !c.node.isConnected) continue;
-      const el = document.createElement('div');
-      el.className = 'hla';
-      positionAttachedBox(el, c.node);
-      root.appendChild(el);
-      attachedBoxes.push({ el, node: c.node });
-    }
+  const repositionSelectionMarks = () => { for (const m of selectionMarks) positionAttachedBox(m.el, m.node); };
+  const syncHotMarks = () => {
+    for (const m of selectionMarks) m.el.classList.toggle('hot', !!hotChip && m.chips.includes(hotChip));
   };
+  const setHotChip = (c) => { hotChip = c; syncHotMarks(); };
+  const syncSelectionMarks = () => {
+    for (const m of selectionMarks) m.el.remove();
+    selectionMarks = [];
+    // A hidden box hides its marks too: ⌘E away = a clean page.
+    if (store.box === 'hidden') return;
+    const byNode = new Map(); // node → {badges: [{chip, number}], isDraft}
+    const entry = (node) => {
+      if (!byNode.has(node)) byNode.set(node, { badges: [], isDraft: false });
+      return byNode.get(node);
+    };
+    const numbers = commentNumbers(store.chips);
+    for (const chip of store.chips) {
+      for (const e of chip.elements || []) if (e.node.isConnected) entry(e.node).badges.push({ chip, number: numbers.get(chip) });
+    }
+    if (store.draft) for (const e of store.draft.elements) if (e.node.isConnected) entry(e.node).isDraft = true;
+    for (const [node, { badges, isDraft }] of byNode) {
+      const el = document.createElement('div');
+      const isCommented = badges.some((b) => b.chip.comment);
+      el.className = 'hla' + (isDraft ? ' draft' : '') + (isCommented ? ' cmt' : '');
+      const row = document.createElement('div');
+      row.className = 'hlbs';
+      for (const { chip, number } of badges) {
+        const badge = document.createElement('button');
+        badge.className = 'hlb' + (chip.comment ? ' cmt' : '');
+        badge.textContent = String(number);
+        badge.title = chip.comment || 'Add a comment';
+        badge.onclick = () => editChipComment(chip, node.getBoundingClientRect(), node);
+        badge.onmouseenter = () => hoverChipCue(chip);
+        badge.onmouseleave = clearChipCue;
+        row.append(badge);
+      }
+      el.append(row);
+      positionAttachedBox(el, node);
+      ui.box.before(el); // earlier in the tree: marks belong to the page, under the prompt box
+      selectionMarks.push({ el, node, chips: badges.map((b) => b.chip) });
+    }
+    syncHotMarks();
+  };
+  // Layout can move marked elements without a scroll (live reload, async content).
+  if (typeof ResizeObserver === 'function') new ResizeObserver(repositionSelectionMarks).observe(document.documentElement);
   const enterInspect = () => {
     if (store.inspect) return;
     store.inspect = true;
@@ -3208,8 +3283,6 @@ import {
     document.addEventListener('click', onInspectClick, true);
     document.addEventListener('mousedown', squelch, true);
     document.addEventListener('mouseup', squelch, true);
-    window.addEventListener('scroll', repositionAttachedBoxes, true);
-    window.addEventListener('resize', repositionAttachedBoxes);
     document.body.style.cursor = 'crosshair';
     render();
   };
@@ -3223,13 +3296,13 @@ import {
     document.removeEventListener('click', onInspectClick, true);
     document.removeEventListener('mousedown', squelch, true);
     document.removeEventListener('mouseup', squelch, true);
-    window.removeEventListener('scroll', repositionAttachedBoxes, true);
-    window.removeEventListener('resize', repositionAttachedBoxes);
     document.body.style.cursor = '';
     render();
+    commentDraftSelection();
   };
   const ours = (t) => t === host || (t && t.getRootNode && t.getRootNode() === root);
   const squelch = (e) => { if (!ours(e.target)) { e.preventDefault(); e.stopPropagation(); } };
+  const isInDraft = (el) => !!store.draft && store.draft.elements.some((e) => e.node === el);
   const onInspectMove = (e) => {
     if (ours(e.target)) { ui.hl.style.display = 'none'; ui.hll.style.display = 'none'; hoverEl = null; return; }
     const el = e.target;
@@ -3238,13 +3311,13 @@ import {
     const r = el.getBoundingClientRect();
     Object.assign(ui.hl.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     const s = resolveSource(el);
-    const added = store.chips.some((c) => c.node === el) ? ' · added — click removes' : '';
+    const added = isInDraft(el) ? ' · selected — click removes' : '';
     ui.hll.textContent = (s.file ? `${s.file}:${s.line}${s.approx ? '…' : ''}` : s.names.length ? s.names.join(' › ') : domPath(el)) + added;
     if (s.resolve) {
       const target = el;
       s.resolve.then((orig) => {
         if (orig && hoverEl === target && store.inspect) {
-          const stillAdded = store.chips.some((c) => c.node === target) ? ' · added — click removes' : '';
+          const stillAdded = isInDraft(target) ? ' · selected — click removes' : '';
           ui.hll.textContent = `${orig.file}:${orig.line}` + stillAdded;
         }
       });
@@ -3257,17 +3330,26 @@ import {
     e.preventDefault();
     e.stopPropagation();
     if (hoverEl) {
-      // One chip per element; re-clicking an attached element deselects it.
-      const existing = store.chips.findIndex((c) => c.node === hoverEl);
-      if (existing >= 0) {
-        store.chips.splice(existing, 1);
-        toast('removed from context');
+      // One selection per select-mode session; re-clicking an element
+      // deselects it. Earlier chips may already hold the same element.
+      const draft = store.draft || { elements: [], offsets: new Map() };
+      const at = draft.elements.findIndex((el) => el.node === hoverEl);
+      if (at >= 0) {
+        draft.elements.splice(at, 1);
+        draft.offsets.delete(hoverEl);
       } else {
-        const chip = chipFromElement(hoverEl);
-        chip.node = hoverEl;
-        store.chips.push(chip);
-        toast('added to context');
+        const ref = chipFromElement(hoverEl);
+        ref.node = hoverEl;
+        draft.elements.push(ref);
+        draft.offsets.set(hoverEl, elementAnchorOffset({
+          rect: hoverEl.getBoundingClientRect(),
+          pointer: { x: e.clientX, y: e.clientY },
+          viewport: commentViewport(),
+        }));
       }
+      store.draft = draft.elements.length ? draft : null;
+      // Nothing left to comment on: an open input must not outlive its selection.
+      if (!store.draft && commentTarget && commentTarget.kind === COMMENT_KIND.DRAFT) hideCommentPopover();
     }
     // Stay in select mode: it ends when the held modifier is released
     // (momentary), or via Esc / the ⌖ button (toggled).
@@ -3275,12 +3357,14 @@ import {
   };
 
   // ---------- inline comments -----------------------------------------------
-  // Highlight text → a comment input appears at the anchor → Enter pins
-  // the instruction to it as a comment chip. ⌘-selected elements attach
-  // as plain chips; clicking a chip opens the same input to comment it.
-  // Several comments then ride ONE submit, each unambiguously anchored —
-  // no untangling "which part did you mean" in the composer.
-  let commentTarget = null; // {kind:'text', text, range} | {kind:'edit', chip, range?}
+  // Highlight text, or ⌘-select one or more elements and release → a
+  // comment input appears at the anchor → Enter pins the instruction to
+  // it as a comment chip. Clicking a chip or its page badge reopens the
+  // input. Several comments then ride ONE submit, each unambiguously
+  // anchored — no untangling "which part did you mean".
+  const COMMENT_KIND = Object.freeze({ TEXT: 'text', DRAFT: 'draft', EDIT: 'edit' });
+  // {kind:TEXT, text, range} | {kind:DRAFT, anchorNode, offset} | {kind:EDIT, chip, range?, anchorNode?, offset?}
+  let commentTarget = null;
 
   // Commented ranges get an in-page mark via the CSS Custom Highlight
   // API — no guest-DOM mutation, so framework hydration can't break.
@@ -3331,19 +3415,10 @@ import {
   // element chips get their bounding-box outline, text chips re-light
   // their selection. The open editor keeps the same cue, and owns it:
   // hover is a no-op while the popover is up.
-  let chipHlNode = null; // element the .chiphl box tracks (repositioned on scroll)
-  const showChipBox = (node) => {
-    chipHlNode = node;
-    positionAttachedBox(ui.chipHl, node);
-    ui.chipHl.style.display = 'block';
-  };
-  const hideChipBox = () => {
-    chipHlNode = null;
-    ui.chipHl.style.display = 'none';
-  };
+  const chipDetail = (c) => (c.elements ? c.elements.map((e) => e.detail).join(', ') : c.detail);
   const hoverChipCue = (c) => {
     if (commentTarget) return;
-    if (c.node && c.node.isConnected) showChipBox(c.node);
+    if (c.elements) setHotChip(c);
     else if (c.range && pendingMark) {
       ensureMarkStyle();
       pendingMark.clear();
@@ -3352,7 +3427,7 @@ import {
   };
   const clearChipCue = () => {
     if (commentTarget) return;
-    hideChipBox();
+    setHotChip(null);
     if (pendingMark) pendingMark.clear();
   };
 
@@ -3371,14 +3446,54 @@ import {
     ui.cpopIn.style.height = Math.min(96, ui.cpopIn.scrollHeight) + 'px';
   };
 
+  const commentViewport = () => ({ width: innerWidth, height: innerHeight });
   const positionCommentPopover = (rect) => {
-    const w = ui.cpop.offsetWidth || 300;
-    const left = Math.min(Math.max(rect.left, 8), Math.max(8, innerWidth - w - 8));
-    let top = rect.bottom + 8;
-    if (top > innerHeight - 72) top = rect.top - 64;
-    top = Math.min(Math.max(top, 8), innerHeight - 72);
+    const { left, top, placement } = placeCommentPopover({
+      anchor: rect,
+      size: { width: ui.cpop.offsetWidth, height: ui.cpop.offsetHeight },
+      viewport: commentViewport(),
+    });
     Object.assign(ui.cpop.style, { left: left + 'px', top: top + 'px' });
+    ui.cpop.classList.toggle('above', placement === COMMENT_PLACEMENT.ABOVE);
+    return placement;
   };
+
+  const syncCommentParked = () => {
+    const isParked = store.inspect && !!commentTarget && commentTarget.kind === COMMENT_KIND.DRAFT;
+    ui.cpop.classList.toggle('parked', isParked);
+  };
+
+  // followedAnchorRect is the page anchor a popover tracks through
+  // scroll/resize; null = it sits on the fixed-position box (chip edits)
+  // or its element left the DOM.
+  const followedAnchorRect = (t) => {
+    if (t.kind === COMMENT_KIND.TEXT) return t.range.getBoundingClientRect();
+    if (t.anchorNode && t.anchorNode.isConnected) {
+      return elementAnchorRect(t.anchorNode.getBoundingClientRect(), t.offset);
+    }
+    return null;
+  };
+
+  // Compositor-only entrance from the anchor's side: no layout shift.
+  const COMMENT_IN_MS = 160;
+  const COMMENT_IN_SHIFT_PX = 6;
+  const animateCommentIn = (placement) => {
+    if (REDUCED_MOTION.matches) return;
+    const dy = placement === COMMENT_PLACEMENT.ABOVE ? COMMENT_IN_SHIFT_PX : -COMMENT_IN_SHIFT_PX;
+    ui.cpop.animate(
+      [{ opacity: 0, transform: `translateY(${dy}px) scale(.96)` }, { opacity: 1, transform: 'none' }],
+      { duration: COMMENT_IN_MS, easing: 'cubic-bezier(.2,.8,.2,1)' },
+    );
+  };
+
+  const COMMENT_COPY = {
+    [COMMENT_KIND.TEXT]: { placeholder: 'Comment for the agent…', hint: '<kbd>Enter</kbd> add · <kbd>Esc</kbd> dismiss' },
+    [COMMENT_KIND.DRAFT]: { placeholder: '', hint: '<kbd>Enter</kbd> add · <kbd>Esc</kbd> deselect' },
+    [COMMENT_KIND.EDIT]: { placeholder: 'Comment…', hint: '<kbd>Enter</kbd> save · <kbd>Esc</kbd> cancel' },
+  };
+
+  const draftPlaceholder = (count) =>
+    (count === 1 ? 'Comment on this element…' : `Comment on these ${count} elements…`);
 
   const showCommentPopover = (target, rect) => {
     commentTarget = target;
@@ -3392,15 +3507,15 @@ import {
         else document.documentElement.style.removeProperty('--clank-pending-bg');
       }
     }
-    ui.cpopIn.value = target.kind === 'edit' ? target.chip.comment || '' : '';
-    ui.cpopIn.placeholder = target.kind === 'text' ? 'Comment for the agent…' : 'Comment…';
-    ui.cpopHint.innerHTML = target.kind === 'edit'
-      ? '<kbd>Enter</kbd> save · <kbd>Esc</kbd> cancel'
-      : '<kbd>Enter</kbd> add · <kbd>Esc</kbd> dismiss';
+    ui.cpopIn.value = target.kind === COMMENT_KIND.EDIT ? target.chip.comment || '' : '';
+    ui.cpopIn.placeholder = COMMENT_COPY[target.kind].placeholder;
+    ui.cpopHint.innerHTML = COMMENT_COPY[target.kind].hint;
     ui.cpop.classList.add('show');
+    ui.cpop.classList.toggle('editing', target.kind === COMMENT_KIND.EDIT);
     ui.cpop.style.visibility = '';
+    syncCommentParked();
     syncCpopHeight();
-    positionCommentPopover(rect);
+    animateCommentIn(positionCommentPopover(rect));
     setTimeout(() => {
       ui.cpopIn.focus({ preventScroll: true });
       const n = ui.cpopIn.value.length; // caret at the end for prefilled edits
@@ -3411,7 +3526,7 @@ import {
     if (!commentTarget) return;
     commentTarget = null;
     if (pendingMark) pendingMark.clear();
-    hideChipBox();
+    setHotChip(null);
     ui.cpop.classList.remove('show');
     ui.cpop.style.visibility = '';
   };
@@ -3419,17 +3534,26 @@ import {
     const t = commentTarget;
     if (!t) return;
     const comment = ui.cpopIn.value.trim();
-    if (t.kind === 'text') {
+    if (t.kind === COMMENT_KIND.TEXT) {
       const chip = chipFromSelection(t.text);
       if (comment) chip.comment = comment;
       if (t.range) chip.range = t.range;
       store.chips.push(chip);
       toast(comment ? 'comment added' : 'added to context');
+    } else if (t.kind === COMMENT_KIND.DRAFT) {
+      attachDraft(comment);
+      if (comment) toast('comment added');
+    } else if (comment) {
+      t.chip.comment = comment;
+      toast('comment updated');
+    } else if (t.chip.elements) {
+      // An element chip is its comment: saving empty removes it.
+      store.chips = store.chips.filter((other) => other !== t.chip);
+      toast('comment removed');
     } else {
-      // Saving empty clears the comment; the chip stays plain context.
-      if (comment) t.chip.comment = comment;
-      else delete t.chip.comment;
-      toast(comment ? 'comment updated' : 'comment cleared');
+      // A text chip stays as plain quoted context.
+      delete t.chip.comment;
+      toast('comment cleared');
     }
     hideCommentPopover();
     if (store.box === 'hidden') store.box = 'prompt';
@@ -3440,13 +3564,103 @@ import {
     ui.input.setSelectionRange(end, end);
   };
 
+  // attachDraft pins the comment to the pending selection as one chip.
+  // Elements are annotated in place, never attached as bare context: a
+  // selection left without a comment is simply deselected.
+  const attachDraft = (comment) => {
+    if (comment) store.chips.push({ elements: store.draft.elements, comment });
+    store.draft = null;
+  };
+
+  // commitOpenComment keeps what an open selection comment holds when
+  // the user moves on without pressing Enter: a typed comment is pinned,
+  // an untouched selection is deselected. Reports whether one was open.
+  const commitOpenComment = () => {
+    if (!commentTarget || commentTarget.kind !== COMMENT_KIND.DRAFT) return false;
+    attachDraft(ui.cpopIn.value.trim());
+    hideCommentPopover();
+    return true;
+  };
+
+  // cancelComment is Esc: an unconfirmed selection is deselected.
+  const cancelComment = () => {
+    const isDraft = !!commentTarget && commentTarget.kind === COMMENT_KIND.DRAFT;
+    if (isDraft) store.draft = null;
+    hideCommentPopover();
+    if (isDraft) render();
+  };
+
+  // commentDraftSelection runs when select mode ends: the comment input
+  // opens, or follows the selection if it was already open while more
+  // elements were picked.
+  const commentDraftSelection = () => {
+    const isOpen = !!commentTarget && commentTarget.kind === COMMENT_KIND.DRAFT;
+    // Hiding the box ends select mode too: there is nowhere to comment, so deselect.
+    if (store.box === 'hidden') store.draft = null;
+    if (!store.draft) {
+      if (isOpen) hideCommentPopover();
+      return;
+    }
+    const count = store.draft.elements.length;
+    const anchorNode = store.draft.elements[count - 1].node;
+    const nodeRect = anchorNode.getBoundingClientRect();
+    // One element: the input sits at it. A group: at the cursor, so it
+    // doesn't read as a comment on the last-picked member alone.
+    const offset = count === 1
+      ? store.draft.offsets.get(anchorNode)
+      : pointerAnchorOffset({ rect: nodeRect, pointer: { x: mouseX, y: mouseY } });
+    const rect = elementAnchorRect(nodeRect, offset);
+    if (isOpen) {
+      Object.assign(commentTarget, { anchorNode, offset });
+      positionCommentPopover(rect);
+      ui.cpopIn.focus({ preventScroll: true });
+    } else {
+      showCommentPopover({ kind: COMMENT_KIND.DRAFT, anchorNode, offset }, rect);
+    }
+    ui.cpopIn.placeholder = draftPlaceholder(count);
+  };
+
   // editChipComment reopens the popover on an existing chip, prefilled.
   // Its anchor stays cued while editing: a text chip's range through the
-  // pending mark, a ⌘-selected element through its bounding-box outline.
-  const editChipComment = (c, rect) => {
-    showCommentPopover({ kind: 'edit', chip: c, range: c.range || null }, rect);
-    if (!c.range && c.node && c.node.isConnected) showChipBox(c.node);
-    else hideChipBox();
+  // pending mark, an element chip through its emphasized marks. Opened
+  // from a page badge, the popover follows that element.
+  const editChipComment = (c, rect, anchorNode = null) => {
+    commitOpenComment();
+    showCommentPopover({
+      kind: COMMENT_KIND.EDIT, chip: c, range: c.range || null, anchorNode, offset: WHOLE_ELEMENT_ANCHOR,
+    }, rect);
+    setHotChip(c.elements ? c : null);
+    render();
+  };
+  // openChip is a chip click: jump to its anchor when that is still on
+  // this page and edit the comment there; otherwise edit at the chip.
+  const scrollAnchorIntoView = (anchor) => {
+    const r = anchor.getBoundingClientRect();
+    if (r.top >= 0 && r.bottom <= innerHeight) return;
+    anchor.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+  };
+  const openChip = (c, el) => {
+    const node = c.elements && c.elements.map((e) => e.node).find((n) => n.isConnected);
+    if (node) {
+      scrollAnchorIntoView(node);
+      editChipComment(c, node.getBoundingClientRect(), node);
+      return;
+    }
+    const rangeEl = c.range && c.range.startContainer.isConnected && c.range.startContainer.parentElement;
+    if (rangeEl) scrollAnchorIntoView(rangeEl);
+    editChipComment(c, el.getBoundingClientRect());
+  };
+  // removeChip drops one chip and closes its editor if open, so no
+  // editor is left pointing at a chip that is gone.
+  const removeChip = (c) => {
+    if (commentTarget && commentTarget.chip === c) hideCommentPopover();
+    store.chips = store.chips.filter((other) => other !== c);
+    clearChipCue();
+    render();
+  };
+  ui.cpopRemove.onclick = () => {
+    const t = commentTarget;
+    if (t && t.kind === COMMENT_KIND.EDIT) removeChip(t.chip);
   };
 
   const onSelectionMouseUp = (e) => {
@@ -3465,33 +3679,41 @@ import {
       const range = sel.getRangeAt(0).cloneRange();
       const rect = range.getBoundingClientRect();
       if (!rect.width && !rect.height) return;
-      showCommentPopover({ kind: 'text', text, range }, rect);
+      showCommentPopover({ kind: COMMENT_KIND.TEXT, text, range }, rect);
     }, 0);
   };
   document.addEventListener('mouseup', onSelectionMouseUp, true);
   // Click-away dismisses. Scrolling does NOT: the popover follows its
   // anchor (below), so you can scroll for context mid-comment.
   document.addEventListener('mousedown', (e) => {
-    if (commentTarget && !ui.cpop.contains(realTarget(e))) hideCommentPopover();
+    if (!commentTarget || ui.cpop.contains(realTarget(e))) return;
+    if (commentTarget.kind === COMMENT_KIND.DRAFT) {
+      if (store.inspect) return; // still picking: the input waits, parked
+      commitOpenComment();
+      // Repaint after the click lands: rebuilding the chips mid-click would swallow it.
+      document.addEventListener('mouseup', () => setTimeout(render, 0), { capture: true, once: true });
+      return;
+    }
+    hideCommentPopover();
   }, true);
-  // Follow the anchor on scroll/resize. Only range-anchored popovers
+  // Follow the anchor on scroll/resize. Only page-anchored popovers
   // move with the page; a chip-opened editor sits on the fixed-position
   // box and stays put. Off-screen anchor = hidden popover, state kept.
   // No rAF hop: scroll events are already frame-coalesced, and rAF
   // pauses entirely in non-rendered documents.
   const onAnchorScroll = () => {
-    if (chipHlNode) positionAttachedBox(ui.chipHl, chipHlNode);
-    const t = commentTarget;
-    if (!t || !t.range || t.kind === 'edit') return;
-    const r = t.range.getBoundingClientRect();
-    const off = r.bottom < 0 || r.top > innerHeight;
+    repositionSelectionMarks();
+    const r = commentTarget && followedAnchorRect(commentTarget);
+    if (!r) return;
+    const off = isAnchorOffscreen(r, commentViewport());
     ui.cpop.style.visibility = off ? 'hidden' : '';
     if (!off) positionCommentPopover(r);
   };
   window.addEventListener('scroll', onAnchorScroll, true);
   window.addEventListener('resize', onAnchorScroll);
   ui.cpopIn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // isComposing: Enter that confirms an IME candidate is not a submit.
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       confirmComment();
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && ui.cpopIn.selectionStart === ui.cpopIn.selectionEnd) {
@@ -3499,7 +3721,7 @@ import {
       // highlight — ⌘C with nothing selected inside the input copies
       // the anchor text. A selection inside the input keeps native copy.
       const t = commentTarget;
-      const text = t && (t.kind === 'text' ? t.text : t.range ? t.range.toString() : '');
+      const text = t && (t.kind === COMMENT_KIND.TEXT ? t.text : t.range ? t.range.toString() : '');
       if (text && navigator.clipboard) {
         e.preventDefault();
         navigator.clipboard.writeText(text).then(() => toast('copied'), () => toast('copy failed'));
@@ -4243,8 +4465,15 @@ import {
       else if (store.scMenuOpen) { e.preventDefault(); e.stopPropagation(); store.scMenuOpen = false; render(); }
       else if (store.scOpen) { e.preventDefault(); e.stopPropagation(); closeSourceControl(); }
       else if (store.enginePick) { e.preventDefault(); e.stopPropagation(); closeEnginePick(); }
-      else if (commentTarget) { e.preventDefault(); e.stopPropagation(); hideCommentPopover(); }
-      else if (store.inspect) { e.preventDefault(); e.stopPropagation(); modInspect = false; exitInspect(); }
+      else if (store.inspect) {
+        e.preventDefault();
+        e.stopPropagation();
+        // Mid-hold, Esc is a change of mind: deselect. In toggled select
+        // mode Esc is how picking ends, so the selection goes on to its comment.
+        if (modInspect) store.draft = null;
+        modInspect = false;
+        exitInspect();
+      } else if (commentTarget) { e.preventDefault(); e.stopPropagation(); cancelComment(); }
       else if (store.box !== 'hidden') { e.preventDefault(); e.stopPropagation(); setBox('hidden'); }
     }
   }, true);
