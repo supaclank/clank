@@ -3015,7 +3015,7 @@ import {
       const el = document.createElement('span');
       el.className = 'chip editable' + (c.comment ? ' cmt' : '');
       el.title = chipDetail(c) + (c.comment ? ' — ' + c.comment : '') + ' (click to edit the comment)';
-      el.onclick = () => editChipComment(c, el.getBoundingClientRect());
+      el.onclick = () => openChip(c, el);
       el.onmouseenter = () => hoverChipCue(c);
       el.onmouseleave = clearChipCue;
       if (c.elements) {
@@ -3626,6 +3626,24 @@ import {
     }, rect);
     setHotChip(c.elements ? c : null);
     render();
+  };
+  // openChip is a chip click: jump to its anchor when that is still on
+  // this page and edit the comment there; otherwise edit at the chip.
+  const scrollAnchorIntoView = (anchor) => {
+    const r = anchor.getBoundingClientRect();
+    if (r.top >= 0 && r.bottom <= innerHeight) return;
+    anchor.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+  };
+  const openChip = (c, el) => {
+    const node = c.elements && c.elements.map((e) => e.node).find((n) => n.isConnected);
+    if (node) {
+      scrollAnchorIntoView(node);
+      editChipComment(c, node.getBoundingClientRect(), node);
+      return;
+    }
+    const rangeEl = c.range && c.range.startContainer.isConnected && c.range.startContainer.parentElement;
+    if (rangeEl) scrollAnchorIntoView(rangeEl);
+    editChipComment(c, el.getBoundingClientRect());
   };
   ui.cpopRemove.onclick = () => {
     const t = commentTarget;

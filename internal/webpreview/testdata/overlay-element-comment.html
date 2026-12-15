@@ -118,6 +118,19 @@
     await sleep(50);
     check(chips().length === 1 && !isOpen(), 'Remove must drop that comment only.');
 
+    // A pill jumps back to its element and opens the comment there.
+    scrollTo(0, 2000);
+    await sleep(50);
+    click(chips()[0]);
+    await sleep(900); // smooth scroll settles
+    const jumped = first.getBoundingClientRect();
+    check(jumped.top >= 0 && jumped.bottom <= innerHeight, 'Clicking a pill must scroll its element into view.');
+    box = popover.getBoundingClientRect();
+    check(isOpen() && input.value === 'same color for all three' && Math.abs(box.top - jumped.bottom - 8) < 1,
+      `Clicking a pill must open its comment at the element (got top ${box.top}, element bottom ${jumped.bottom}).`);
+    key('keydown', { key: 'Escape', code: 'Escape' });
+    await sleep(50);
+
     // Esc deselects an unconfirmed selection.
     await holdSelect();
     click(second);
