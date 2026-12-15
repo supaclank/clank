@@ -34,8 +34,8 @@ const (
 	agentConnectUnknown agentConnectState = iota
 	agentConnected
 	agentNotConnected
-	// agentConnectDeclined means the user dismissed the interactive
-	// connect UI with no agent connected.
+	// agentConnectDeclined means the user backed out of the interactive
+	// connect UI instead of continuing with a connected agent.
 	agentConnectDeclined
 )
 
@@ -69,19 +69,15 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 	result, err := showConnectUI(ctx, client, backendFlag, in, out)
 	if err != nil {
 		fmt.Fprintf(out, "Could not connect an agent: %v\n", err)
-	} else if result.IsConnected {
-		fmt.Fprintf(out, "Allowed %s.\n", result.Backend)
-		return agentConnected
+		// The error is the last harness reviewed; another one may have
+		// been connected earlier in the same run.
+		return readAgentConnectState(ctx, client, backendFlag)
 	}
-	// The result describes only the last harness reviewed; another one
-	// may have been connected earlier in the same run.
-	if readAgentConnectState(ctx, client, backendFlag) == agentConnected {
-		return agentConnected
+	if result.IsCanceled || !result.IsConnected {
+		return agentConnectDeclined
 	}
-	if err != nil {
-		return agentNotConnected
-	}
-	return agentConnectDeclined
+	fmt.Fprintf(out, "Allowed %s.\n", result.Backend)
+	return agentConnected
 }
 
 // readAgentConnectState reports whether any allowed backend (only

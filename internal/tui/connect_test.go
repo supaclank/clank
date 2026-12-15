@@ -449,3 +449,91 @@ func TestConnectModel_QuittingMidFlowCancelsItOnTheHost(t *testing.T) {
 		t.Error("quitting after success must still report the connection")
 	}
 }
+
+// pickerWithConnectedHarness returns a picker whose OpenCode row is
+// allowed and authenticated.
+func pickerWithConnectedHarness(t *testing.T) *ConnectModel {
+	t.Helper()
+	model, _ := NewConnectModel(nil, "").Update(connectProvidersLoadedMsg{
+		providers: []agent.ProviderAuthInfo{{
+			Backend: agent.BackendOpenCode, DisplayName: "GitHub Copilot", Connected: true,
+		}},
+		allowed: map[agent.BackendType]bool{agent.BackendOpenCode: true},
+	})
+	m := model.(*ConnectModel)
+	if got := m.backendRow(agent.BackendOpenCode); !got.isConnected() {
+		t.Fatalf("setup: OpenCode row = %+v, want connected", got)
+	}
+	return m
+}
+
+// After authorizing, "quit" must not be the only way forward: the
+// picker offers continue, which ends the run reporting the connected
+// harness and no cancellation.
+func TestConnectModel_ContinueProceedsWithConnectedHarness(t *testing.T) {
+	t.Parallel()
+	m := pickerWithConnectedHarness(t)
+	if !strings.Contains(m.body(), connectPickerContinueHelp) {
+		t.Errorf("picker with a connected harness does not offer continue:\n%s", m.body())
+	}
+	// Highlight an unconnected row: continue still uses the connected one.
+	model, _ := m.Update(keyPress("down"))
+	model, cmd := model.(*ConnectModel).Update(keyPress("c"))
+	if !isQuitCmd(cmd) {
+		t.Fatal("continue must end the program")
+	}
+	got := model.(*ConnectModel).Result()
+	if got.IsCanceled || !got.IsConnected || got.Backend != agent.BackendOpenCode || got.ProviderName != "GitHub Copilot" {
+		t.Errorf("Result() = %+v, want the connected OpenCode harness, not canceled", got)
+	}
+}
+
+// With nothing connected there is nothing to continue with.
+func TestConnectModel_ContinueIsUnavailableWithoutAConnectedHarness(t *testing.T) {
+	t.Parallel()
+	model, _ := NewConnectModel(nil, "").Update(connectProvidersLoadedMsg{})
+	m := model.(*ConnectModel)
+	if strings.Contains(m.body(), connectPickerContinueHelp) {
+		t.Errorf("picker offers continue with nothing connected:\n%s", m.body())
+	}
+	if _, cmd := m.Update(keyPress("c")); cmd != nil {
+		t.Error("c with nothing connected must do nothing")
+	}
+}
+
+// q, esc and ctrl+c back out even when a harness is connected, so the
+// caller can tell "stop" from "continue".
+func TestConnectModel_DismissKeysCancelEvenWhenConnected(t *testing.T) {
+	t.Parallel()
+	keys := map[string]tea.KeyPressMsg{
+		"q":      keyPress("q"),
+		"esc":    keyPress("esc"),
+		"ctrl+c": tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}),
+	}
+	for name, msg := range keys {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			model, cmd := pickerWithConnectedHarness(t).Update(msg)
+			if !isQuitCmd(cmd) {
+				t.Fatalf("%s did not quit", name)
+			}
+			if got := model.(*ConnectModel).Result(); !got.IsCanceled {
+				t.Errorf("Result() = %+v, want IsCanceled", got)
+			}
+		})
+	}
+}
+
+// The success screen says "press any key": q there dismisses a finished
+// connect, while ctrl+c still means stop.
+func TestConnectModel_SuccessScreenOnlyCtrlCCancels(t *testing.T) {
+	t.Parallel()
+	model, _ := reachedFlowSuccess(agent.BackendClaudeCode).Update(keyPress("q"))
+	if got := model.(*ConnectModel).Result(); got.IsCanceled || !got.IsConnected {
+		t.Errorf("q at success: Result() = %+v, want connected and not canceled", got)
+	}
+	model, _ = reachedFlowSuccess(agent.BackendClaudeCode).Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
+	if got := model.(*ConnectModel).Result(); !got.IsCanceled {
+		t.Errorf("ctrl+c at success: Result() = %+v, want IsCanceled", got)
+	}
+}

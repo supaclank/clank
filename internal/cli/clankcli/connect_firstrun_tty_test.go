@@ -22,6 +22,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/supaclank/clank/internal/agent"
+	"github.com/supaclank/clank/internal/host"
 )
 
 const (
@@ -60,24 +61,29 @@ func openConnectTestTTY(t *testing.T) (master, tty *os.File, rendered *syncBuffe
 	return master, tty, rendered
 }
 
-// pressWhenVisible sends keys once marker has been rendered. The
-// returned channel yields the outcome; callers must receive from it
-// before the test ends.
-func pressWhenVisible(ctx context.Context, master *os.File, rendered *syncBuffer, marker, keys string) <-chan error {
+// pressWhenVisible sends each step's keys once its marker has been
+// rendered. The returned channel yields the outcome; callers must
+// receive from it before the test ends.
+func pressWhenVisible(ctx context.Context, master *os.File, rendered *syncBuffer, steps ...keyStep) <-chan error {
 	pressed := make(chan error, 1)
 	go func() {
 		ticker := time.NewTicker(gatedKeyPollInterval)
 		defer ticker.Stop()
-		for !strings.Contains(rendered.String(), marker) {
-			select {
-			case <-ctx.Done():
-				pressed <- fmt.Errorf("%q never rendered", marker)
+		for _, step := range steps {
+			for !strings.Contains(rendered.String(), step.UntilVisible) {
+				select {
+				case <-ctx.Done():
+					pressed <- fmt.Errorf("%q never rendered", step.UntilVisible)
+					return
+				case <-ticker.C:
+				}
+			}
+			if _, err := master.WriteString(step.Keys); err != nil {
+				pressed <- err
 				return
-			case <-ticker.C:
 			}
 		}
-		_, err := master.WriteString(keys)
-		pressed <- err
+		pressed <- nil
 	}()
 	return pressed
 }
@@ -98,7 +104,7 @@ func TestOfferPreviewAgentConnect_DismissingTheConnectScreenAborts(t *testing.T)
 
 			ctx, cancel := context.WithTimeout(context.Background(), connectProgramTimeout)
 			defer cancel()
-			pressed := pressWhenVisible(ctx, master, rendered, backendLabelFor(agent.BackendCodex), key)
+			pressed := pressWhenVisible(ctx, master, rendered, keyStep{UntilVisible: backendLabelFor(agent.BackendCodex), Keys: key})
 
 			err := offerPreviewAgentConnect(ctx, client, "", tty, tty)
 			cancel()
@@ -125,7 +131,7 @@ func TestRunHostedGitHubPullRequestPreview_DismissingTheConnectScreenCancels(t *
 
 	ctx, cancel := context.WithTimeout(context.Background(), connectProgramTimeout)
 	defer cancel()
-	pressed := pressWhenVisible(ctx, master, rendered, backendLabelFor(agent.BackendCodex), "q")
+	pressed := pressWhenVisible(ctx, master, rendered, keyStep{UntilVisible: backendLabelFor(agent.BackendCodex), Keys: "q"})
 
 	err := runHostedGitHubPullRequestPreview(ctx, client, "no-such-worktree", "", "", tty, tty)
 	cancel()
@@ -136,6 +142,57 @@ func TestRunHostedGitHubPullRequestPreview_DismissingTheConnectScreenCancels(t *
 		t.Fatalf("a dismissed connect screen must exit cleanly, got: %v\nrendered:\n%s", err, rendered.String())
 	}
 	waitForRendered(t, rendered, previewCanceledNotice)
+}
+
+// connectContinueHint is the picker footer's continue action, shown
+// only once a harness is connected.
+const connectContinueHint = "c continue"
+
+// allowClaudeCodeSteps walks the picker to a connected Claude Code: an
+// env credential is detected as soon as the harness is allowed.
+func allowClaudeCodeSteps() []keyStep {
+	return []keyStep{
+		{UntilVisible: backendLabelFor(agent.BackendCodex), Keys: "j\r"},
+		{UntilVisible: "y/enter allow", Keys: "y"},
+	}
+}
+
+// Once a harness is connected the picker's continue action is the way
+// into the preview, and the dismiss keys still cancel: connecting must
+// not turn "quit" into "go ahead".
+func TestOfferPreviewAgentConnect_AfterConnectingContinueProceedsAndDismissCancels(t *testing.T) {
+	keys := map[string]string{"c": "c", "q": "q", "esc": keyEsc, "ctrl+c": keyCtrlC}
+	for name, key := range keys {
+		t.Run(name, func(t *testing.T) {
+			for _, env := range credentialEnvNames {
+				t.Setenv(env, "")
+			}
+			client := newConnectTestClient(t)
+			t.Setenv(host.EnvAnthropicAPIKey, "sk-ant-test")
+			master, tty, rendered := openConnectTestTTY(t)
+
+			ctx, cancel := context.WithTimeout(context.Background(), connectProgramTimeout)
+			defer cancel()
+			steps := append(allowClaudeCodeSteps(), keyStep{UntilVisible: connectContinueHint, Keys: key})
+			pressed := pressWhenVisible(ctx, master, rendered, steps...)
+
+			err := offerPreviewAgentConnect(ctx, client, "", tty, tty)
+			cancel()
+			if pressErr := <-pressed; pressErr != nil {
+				t.Fatalf("drive connect screen: %v\nrendered:\n%s", pressErr, rendered.String())
+			}
+			if key == "c" {
+				if err != nil {
+					t.Fatalf("continue must proceed with the preview, got: %v\nrendered:\n%s", err, rendered.String())
+				}
+				waitForRendered(t, rendered, "Allowed "+string(agent.BackendClaudeCode))
+				return
+			}
+			if !errors.Is(err, errPreviewConnectAborted) {
+				t.Fatalf("err = %v, want errPreviewConnectAborted\nrendered:\n%s", err, rendered.String())
+			}
+		})
+	}
 }
 
 // waitForRendered fails unless text reaches the terminal; output is
