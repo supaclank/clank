@@ -176,6 +176,26 @@
     check(chips().length === 2 && !root.querySelector('.hla.draft'), 'An empty Enter must deselect, not attach bare elements.');
     check(chips().every((c) => c.classList.contains('cmt')), 'Every element chip must carry a comment.');
 
+    // Esc while the modifier is still held is a change of mind: deselect, no input.
+    await holdSelect();
+    click(third);
+    key('keydown', { key: 'Escape', code: 'Escape' });
+    await sleep(250);
+    check(!popover.classList.contains('show') && !root.querySelector('.hla.draft'),
+      'Esc during a held selection must deselect without opening the comment input.');
+    key('keyup', { key: 'Meta', code: 'MetaLeft' });
+
+    // Enter that confirms an IME candidate must not submit the comment.
+    await holdSelect();
+    click(third);
+    await releaseSelect();
+    input.value = '候補';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+    await sleep(50);
+    check(isOpen(), 'Enter during IME composition must keep the comment input open.');
+    key('keydown', { key: 'Escape', code: 'Escape' });
+    await sleep(50);
+
     // Deselecting the last element closes its input, so Enter has nothing to act on.
     const settled = chips().length;
     await holdSelect();

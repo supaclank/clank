@@ -3712,7 +3712,8 @@ import {
   window.addEventListener('scroll', onAnchorScroll, true);
   window.addEventListener('resize', onAnchorScroll);
   ui.cpopIn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // isComposing: Enter that confirms an IME candidate is not a submit.
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       confirmComment();
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && ui.cpopIn.selectionStart === ui.cpopIn.selectionEnd) {
@@ -4464,8 +4465,15 @@ import {
       else if (store.scMenuOpen) { e.preventDefault(); e.stopPropagation(); store.scMenuOpen = false; render(); }
       else if (store.scOpen) { e.preventDefault(); e.stopPropagation(); closeSourceControl(); }
       else if (store.enginePick) { e.preventDefault(); e.stopPropagation(); closeEnginePick(); }
-      else if (store.inspect) { e.preventDefault(); e.stopPropagation(); modInspect = false; exitInspect(); }
-      else if (commentTarget) { e.preventDefault(); e.stopPropagation(); cancelComment(); }
+      else if (store.inspect) {
+        e.preventDefault();
+        e.stopPropagation();
+        // Mid-hold, Esc is a change of mind: deselect. In toggled select
+        // mode Esc is how picking ends, so the selection goes on to its comment.
+        if (modInspect) store.draft = null;
+        modInspect = false;
+        exitInspect();
+      } else if (commentTarget) { e.preventDefault(); e.stopPropagation(); cancelComment(); }
       else if (store.box !== 'hidden') { e.preventDefault(); e.stopPropagation(); setBox('hidden'); }
     }
   }, true);
