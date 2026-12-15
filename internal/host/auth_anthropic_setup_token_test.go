@@ -3,7 +3,7 @@ package host
 // Tests for the PTY-relay of `claude setup-token`. Real CLI is
 // undriveable in CI (it opens a browser and needs Anthropic auth),
 // so we compile a tiny fake binary into a tempdir and point
-// setupTokenBinary at it. The fake mimics the real CLI's output
+// claudeBinary at it. The fake mimics the real CLI's output
 // shape (banner + URL + stdin prompt + token + closing copy) with
 // just enough ANSI noise that the vt10x rendering pipeline gets
 // real exercise.
@@ -23,7 +23,7 @@ import (
 )
 
 // TestMain builds the fake claude binary once and points
-// setupTokenBinary at the absolute path, and the fake codex binary
+// claudeBinary at the absolute path, and the fake codex binary
 // for the device-auth ceremony tests (auth_codex_device_test.go).
 // Subsequent tests share them.
 func TestMain(m *testing.M) {
@@ -33,9 +33,9 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	defer cleanup()
-	prev := setupTokenBinary
-	setupTokenBinary = bin
-	defer func() { setupTokenBinary = prev }()
+	prev := claudeBinary
+	claudeBinary = bin
+	defer func() { claudeBinary = prev }()
 
 	codexBin, codexCleanup, err := buildFakeCodex()
 	if err != nil {
@@ -67,6 +67,8 @@ func TestMain(m *testing.M) {
 //   - "bad-code": exits 1 after reading the code (no token)
 //   - "slow-url": sleeps 5s before the URL — tests timeout
 //   - "no-url-no-token": exits immediately without output
+//   - "login-exits-signed-out": `auth login` only — exits 0 after the
+//     URL without storing a login
 func buildFakeClaude() (path string, cleanup func(), err error) {
 	dir, err := os.MkdirTemp("", "fake-claude-")
 	if err != nil {
@@ -93,10 +95,15 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "auth" && os.Args[2] == "login" {
+		authLogin()
+		return
+	}
 	if len(os.Args) < 2 || os.Args[1] != "setup-token" {
 		os.Exit(2)
 	}
@@ -117,9 +124,8 @@ func main() {
 	fmt.Println()
 	fmt.Println("Browser didn't open? Use the url below to sign in (c to copy)")
 	fmt.Println()
-	// Authorize URL on its own line — the pattern setupTokenURLPattern
-	// is anchored to https://claude.com/cai/oauth/authorize?...
-	fmt.Println("https://claude.com/cai/oauth/authorize?code=true&client_id=test-cid&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=test-challenge&code_challenge_method=S256&state=test-state")
+	// Authorize URL on its own line, in the shape Claude Code 2.1.3xx prints.
+	fmt.Println("https://claude.ai/oauth/authorize?fake-opaque-setup-token-id")
 	fmt.Println()
 	if mode == "self-complete" {
 		// Native-local path: setup-token's own localhost callback caught
@@ -156,6 +162,45 @@ func main() {
 	fmt.Println()
 	fmt.Println("\x1b[2GStore this token securely.")
 }
+
+// authLogin mimics "claude auth login" on plain pipes: URL line, paste
+// prompt, then a stored login under $HOME/.claude on success.
+func authLogin() {
+	mode := os.Getenv("FAKE_MODE")
+	if mode == "no-url-no-token" {
+		return
+	}
+	fmt.Println("Opening browser to sign in…")
+	fmt.Println("If the browser didn't open, visit:")
+	fmt.Println("https://claude.ai/oauth/authorize?fake-opaque-login-id")
+	fmt.Print("Paste code here if prompted > ")
+	switch mode {
+	case "self-complete":
+		time.Sleep(150 * time.Millisecond)
+	case "login-exits-signed-out":
+		return
+	default:
+		scanner := bufio.NewScanner(os.Stdin)
+		if !scanner.Scan() {
+			os.Exit(3)
+		}
+		if mode == "bad-code" || scanner.Text() == "BADCODE" {
+			fmt.Fprintln(os.Stderr, "error: invalid_grant")
+			os.Exit(1)
+		}
+	}
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(os.Getenv("HOME"), ".claude")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		os.Exit(4)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte("{\"fake\":true}"), 0o600); err != nil {
+		os.Exit(4)
+	}
+	fmt.Println("Login successful.")
+}
 `
 
 // Happy path: spawn, await URL, submit code, await token.
@@ -174,11 +219,11 @@ func TestSetupTokenSession_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("awaitURL: %v", err)
 	}
-	if !strings.HasPrefix(url, "https://claude.com/cai/oauth/authorize?") {
+	if !strings.HasPrefix(url, "https://claude.ai/oauth/authorize?") {
 		t.Errorf("URL prefix mismatch: %q", url)
 	}
-	if !strings.Contains(url, "client_id=test-cid") {
-		t.Errorf("URL missing client_id: %q", url)
+	if !strings.HasSuffix(url, "fake-opaque-setup-token-id") {
+		t.Errorf("URL truncated: %q", url)
 	}
 
 	if err := s.submitCode("VALIDCODE"); err != nil {
@@ -313,7 +358,7 @@ func TestAuthManager_OAuthCodeFlow_EndToEnd(t *testing.T) {
 	if start.FlowID == "" {
 		t.Fatal("expected non-empty flow id")
 	}
-	if !strings.HasPrefix(start.VerificationURL, "https://claude.com/cai/oauth/authorize?") {
+	if !strings.HasPrefix(start.VerificationURL, "https://claude.ai/oauth/authorize?") {
 		t.Errorf("verification URL prefix: %q", start.VerificationURL)
 	}
 

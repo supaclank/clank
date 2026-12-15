@@ -43,17 +43,16 @@ const (
 	setupTokenRows = 50
 )
 
-// setupTokenBinary is the CLI we spawn. Overridable for tests so we
-// can substitute a fake binary that exercises the same I/O contract
-// without needing real Anthropic auth.
-var setupTokenBinary = "claude"
+// claudeBinary is the CLI we spawn. Overridable so tests can substitute
+// a fake with the same I/O contract.
+var claudeBinary = "claude"
 
-// Pattern anchors. Authorize URL has a stable prefix Anthropic
-// publishes in their docs; long-lived tokens have a stable
-// `sk-ant-oat01-` prefix per the same docs.
+// The authorize URL's host and query shape change between Claude Code
+// releases, so only the path is anchored. Long-lived tokens keep the
+// documented `sk-ant-oat01-` prefix.
 var (
-	setupTokenURLPattern   = regexp.MustCompile(`https://claude\.com/cai/oauth/authorize\?\S+`)
-	setupTokenTokenPattern = regexp.MustCompile(`sk-ant-oat01-[A-Za-z0-9_\-]+`)
+	claudeAuthorizeURLPattern = regexp.MustCompile(`https://[^\s/]+(?:/\S*)?/oauth/authorize\?\S+`)
+	setupTokenTokenPattern    = regexp.MustCompile(`sk-ant-oat01-[A-Za-z0-9_\-]+`)
 )
 
 // setupTokenSession is one in-flight `claude setup-token` run. The
@@ -82,7 +81,7 @@ func startSetupToken(_ context.Context) (*setupTokenSession, error) {
 	// expires within seconds, far less than the OAuth flow takes).
 	runCtx, cancel := context.WithCancel(context.Background())
 
-	cmd := exec.CommandContext(runCtx, setupTokenBinary, "setup-token")
+	cmd := exec.CommandContext(runCtx, claudeBinary, "setup-token")
 	// Strip any inherited Anthropic auth that would short-circuit the
 	// setup-token flow or confuse it. The CLI's own auth-precedence
 	// rules say env vars beat the OAuth fallback, so an existing
@@ -152,7 +151,7 @@ func (s *setupTokenSession) screen() string {
 // awaitURL polls the rendered screen until the authorize URL appears,
 // or ctx expires, or the subprocess exits prematurely.
 func (s *setupTokenSession) awaitURL(ctx context.Context) (string, error) {
-	return s.awaitPattern(ctx, setupTokenURLPattern, "authorize URL")
+	return s.awaitPattern(ctx, claudeAuthorizeURLPattern, "authorize URL")
 }
 
 // awaitToken polls the rendered screen until the long-lived token
@@ -237,6 +236,6 @@ func (s *setupTokenSession) close() {
 	_ = s.cmd.Wait()
 }
 
-// ErrSetupTokenUnavailable is returned when the `claude` CLI is
-// missing on PATH. Mux maps this to a 503.
-var ErrSetupTokenUnavailable = errors.New("claude CLI not installed; cannot run setup-token")
+// ErrClaudeCLIUnavailable is returned when the `claude` CLI is
+// missing on PATH.
+var ErrClaudeCLIUnavailable = errors.New("claude CLI not installed")
