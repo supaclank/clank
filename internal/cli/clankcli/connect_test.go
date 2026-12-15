@@ -95,7 +95,7 @@ func TestEnsureAgentConnected_NoCredentials(t *testing.T) {
 	var out bytes.Buffer
 	// Non-TTY in/out: the flow reports rather than opening a UI nobody
 	// can drive.
-	got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out)
+	got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out)
 
 	if got == agentConnectUnknown {
 		t.Fatalf("catalog read failed — the connect check never reached the host. Output:\n%s", out.String())
@@ -128,7 +128,7 @@ func TestEnsureAgentConnected_EnvCredentialIsEnough(t *testing.T) {
 	defer cancel()
 
 	var out bytes.Buffer
-	if got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnected {
+	if got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnected {
 		t.Fatalf("state = %v, want agentConnected. Output:\n%s", got, out.String())
 	}
 	if out.Len() != 0 {
@@ -144,7 +144,7 @@ func TestEnsureAgentConnected_EnvCredentialNeedsHarnessAllow(t *testing.T) {
 	defer cancel()
 
 	var out bytes.Buffer
-	if got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentNotConnected {
+	if got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentNotConnected {
 		t.Fatalf("state = %v, want agentNotConnected before allow. Output:\n%s", got, out.String())
 	}
 }
@@ -167,7 +167,7 @@ func TestEnsureAgentConnected_BackendFlagChecksThatBackendSpecifically(t *testin
 	defer cancel()
 
 	var out bytes.Buffer
-	got := ensureAgentConnected(ctx, client, agent.BackendOpenCode, strings.NewReader(""), &out)
+	got, _ := ensureAgentConnected(ctx, client, agent.BackendOpenCode, strings.NewReader(""), &out)
 	if got != agentNotConnected {
 		t.Fatalf("state = %v, want agentNotConnected — claude-code being connected must not "+
 			"excuse an unconnected opencode. Output:\n%s", got, out.String())
@@ -198,7 +198,7 @@ func TestEnsureAgentConnected_UnreachableHostIsUnknown(t *testing.T) {
 
 	var out bytes.Buffer
 	client := daemonclient.NewTCPClient("http://"+addr, "")
-	if got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnectUnknown {
+	if got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnectUnknown {
 		t.Fatalf("state = %v, want agentConnectUnknown", got)
 	}
 	if out.Len() != 0 {
@@ -328,7 +328,7 @@ func TestAdoptDefaultBackend_ConcurrentCallsAdoptExactlyOnce(t *testing.T) {
 // back to the default agent.
 func TestOfferPreviewAgentConnect_RejectsUnknownBackend(t *testing.T) {
 	t.Parallel()
-	err := offerPreviewAgentConnect(context.Background(), nil, "not-an-agent", strings.NewReader(""), &bytes.Buffer{})
+	_, err := offerPreviewAgentConnect(context.Background(), nil, "not-an-agent", strings.NewReader(""), &bytes.Buffer{})
 	if err == nil {
 		t.Fatal("an unknown --backend must be an error, not a fallback")
 	}

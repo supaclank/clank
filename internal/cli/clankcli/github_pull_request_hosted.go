@@ -24,7 +24,8 @@ func runHostedGitHubPullRequestPreview(
 	in io.Reader,
 	out io.Writer,
 ) error {
-	if err := offerPreviewAgentConnect(ctx, client, backend, in, out); err != nil {
+	backend, err := offerPreviewAgentConnect(ctx, client, backend, in, out)
+	if err != nil {
 		if errors.Is(err, errPreviewConnectAborted) {
 			fmt.Fprintln(out, previewCanceledNotice)
 			return nil

@@ -22,6 +22,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/supaclank/clank/internal/agent"
+	"github.com/supaclank/clank/internal/config"
 	"github.com/supaclank/clank/internal/host"
 )
 
@@ -106,7 +107,7 @@ func TestOfferPreviewAgentConnect_DismissingTheConnectScreenAborts(t *testing.T)
 			defer cancel()
 			pressed := pressWhenVisible(ctx, master, rendered, keyStep{UntilVisible: backendLabelFor(agent.BackendCodex), Keys: key})
 
-			err := offerPreviewAgentConnect(ctx, client, "", tty, tty)
+			_, err := offerPreviewAgentConnect(ctx, client, "", tty, tty)
 			cancel()
 			if pressErr := <-pressed; pressErr != nil {
 				t.Errorf("drive connect screen: %v", pressErr)
@@ -169,6 +170,13 @@ func TestOfferPreviewAgentConnect_AfterConnectingContinueProceedsAndDismissCance
 			}
 			client := newConnectTestClient(t)
 			t.Setenv(host.EnvAnthropicAPIKey, "sk-ant-test")
+			// A default pointing elsewhere must not override the harness
+			// the user continues with.
+			if err := config.UpdatePreferences(func(p *config.Preferences) {
+				p.DefaultBackend = string(agent.BackendOpenCode)
+			}); err != nil {
+				t.Fatalf("seed default backend: %v", err)
+			}
 			master, tty, rendered := openConnectTestTTY(t)
 
 			ctx, cancel := context.WithTimeout(context.Background(), connectProgramTimeout)
@@ -176,7 +184,7 @@ func TestOfferPreviewAgentConnect_AfterConnectingContinueProceedsAndDismissCance
 			steps := append(allowClaudeCodeSteps(), keyStep{UntilVisible: connectContinueHint, Keys: key})
 			pressed := pressWhenVisible(ctx, master, rendered, steps...)
 
-			err := offerPreviewAgentConnect(ctx, client, "", tty, tty)
+			backend, err := offerPreviewAgentConnect(ctx, client, "", tty, tty)
 			cancel()
 			if pressErr := <-pressed; pressErr != nil {
 				t.Fatalf("drive connect screen: %v\nrendered:\n%s", pressErr, rendered.String())
@@ -185,7 +193,9 @@ func TestOfferPreviewAgentConnect_AfterConnectingContinueProceedsAndDismissCance
 				if err != nil {
 					t.Fatalf("continue must proceed with the preview, got: %v\nrendered:\n%s", err, rendered.String())
 				}
-				waitForRendered(t, rendered, "Allowed "+string(agent.BackendClaudeCode))
+				if backend != string(agent.BackendClaudeCode) {
+					t.Fatalf("preview backend = %q, want the harness continued with (%s)", backend, agent.BackendClaudeCode)
+				}
 				return
 			}
 			if !errors.Is(err, errPreviewConnectAborted) {

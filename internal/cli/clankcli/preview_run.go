@@ -102,7 +102,8 @@ func runPreviewWithDisplayName(projectDir, launchName, backend string, port int,
 		}
 		backend = string(bt)
 	}
-	if err := offerPreviewAgentConnect(sigCtx, client, backend, os.Stdin, os.Stdout); err != nil {
+	backend, err = offerPreviewAgentConnect(sigCtx, client, backend, os.Stdin, os.Stdout)
+	if err != nil {
 		if errors.Is(err, errPreviewConnectAborted) {
 			fmt.Println(previewCanceledNotice)
 			return nil

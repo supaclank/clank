@@ -47,23 +47,24 @@ const previewCanceledNotice = "Preview canceled."
 
 // ensureAgentConnected offers the connect flow when no backend on this
 // machine has a connected provider, and reports the state it leaves
-// behind.
+// behind plus the backend the user connected or continued with in the
+// UI (empty when the UI never ran or ended without one).
 //
 // backendFlag, when set, scopes the offer to that backend — the caller
 // already said which agent they want, so asking again is noise.
 //
 // A non-interactive terminal and a catalog that can't be read return
 // without asking; a dismissed prompt reports agentConnectDeclined.
-func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, backendFlag agent.BackendType, in io.Reader, out io.Writer) agentConnectState {
+func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, backendFlag agent.BackendType, in io.Reader, out io.Writer) (agentConnectState, agent.BackendType) {
 	state := readAgentConnectState(ctx, client, backendFlag)
 	if state != agentNotConnected {
-		return state
+		return state, ""
 	}
 
 	fmt.Fprintln(out, "No allowed coding-agent harness has working authentication yet.")
 	if !isInteractiveTerminal(in, out) {
 		fmt.Fprintf(out, "To use one, %s.\n", connectHint)
-		return agentNotConnected
+		return agentNotConnected, ""
 	}
 
 	result, err := showConnectUI(ctx, client, backendFlag, in, out)
@@ -71,13 +72,13 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 		fmt.Fprintf(out, "Could not connect an agent: %v\n", err)
 		// The error is the last harness reviewed; another one may have
 		// been connected earlier in the same run.
-		return readAgentConnectState(ctx, client, backendFlag)
+		return readAgentConnectState(ctx, client, backendFlag), ""
 	}
 	if result.IsCanceled || !result.IsConnected {
-		return agentConnectDeclined
+		return agentConnectDeclined, ""
 	}
 	fmt.Fprintf(out, "Allowed %s.\n", result.Backend)
-	return agentConnected
+	return agentConnected, result.Backend
 }
 
 // readAgentConnectState reports whether any allowed backend (only
@@ -111,23 +112,29 @@ func readAgentConnectState(ctx context.Context, client *daemonclient.Client, bac
 }
 
 // offerPreviewAgentConnect is `clank preview`'s first-run hook. It maps
-// the --backend flag onto the connect offer. A terminal that can't be
-// asked still gets its app served, with a warning; dismissing the
-// connect UI returns errPreviewConnectAborted.
-func offerPreviewAgentConnect(ctx context.Context, client *daemonclient.Client, backendFlag string, in io.Reader, out io.Writer) error {
+// the --backend flag onto the connect offer and returns the backend
+// flag value the preview should resolve: the harness chosen in the
+// connect UI when there was one, otherwise backendFlag unchanged. A
+// terminal that can't be asked still gets its app served, with a
+// warning; backing out of the UI returns errPreviewConnectAborted.
+func offerPreviewAgentConnect(ctx context.Context, client *daemonclient.Client, backendFlag string, in io.Reader, out io.Writer) (string, error) {
 	var backend agent.BackendType
 	if backendFlag != "" {
 		parsed, err := agent.ParseBackend(backendFlag)
 		if err != nil {
-			return err
+			return "", err
 		}
 		backend = parsed
 	}
-	switch ensureAgentConnected(ctx, client, backend, in, out) {
+	state, chosen := ensureAgentConnected(ctx, client, backend, in, out)
+	switch state {
 	case agentNotConnected:
 		fmt.Fprintln(out, "The preview still serves your app; its agent hotkey won't work until then.")
 	case agentConnectDeclined:
-		return errPreviewConnectAborted
+		return "", errPreviewConnectAborted
 	}
-	return nil
+	if chosen != "" {
+		return string(chosen), nil
+	}
+	return backendFlag, nil
 }
