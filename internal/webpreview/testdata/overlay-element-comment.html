@@ -54,6 +54,8 @@
     click(second);
     await sleep(30);
     check(marks().length === 2, 'Each picked element must be outlined.');
+    check(marks().every((m) => m.compareDocumentPosition(root.querySelector('.box')) & Node.DOCUMENT_POSITION_FOLLOWING),
+      'Selection outlines must stack under the prompt box, not over it.');
     check(chips().length === 0, 'A selection in progress is not a chip yet.');
     await releaseSelect();
     check(isOpen(), 'Releasing the modifier must open the comment popover.');

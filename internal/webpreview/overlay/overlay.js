@@ -3266,7 +3266,7 @@ import {
       }
       el.append(row);
       positionAttachedBox(el, node);
-      root.appendChild(el);
+      ui.box.before(el); // earlier in the tree: marks belong to the page, under the prompt box
       selectionMarks.push({ el, node, chips: badges.map((b) => b.chip) });
     }
     syncHotMarks();
