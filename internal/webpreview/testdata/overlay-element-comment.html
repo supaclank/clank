@@ -175,6 +175,41 @@
     await sleep(50);
     check(chips().length === 2 && !root.querySelector('.hla.draft'), 'An empty Enter must deselect, not attach bare elements.');
     check(chips().every((c) => c.classList.contains('cmt')), 'Every element chip must carry a comment.');
+
+    // Deselecting the last element closes its input, so Enter has nothing to act on.
+    const settled = chips().length;
+    await holdSelect();
+    click(third);
+    await releaseSelect();
+    input.value = 'draft';
+    await holdSelect();
+    click(third);
+    await sleep(30);
+    check(!popover.classList.contains('show'), 'Deselecting the last element must close the comment input.');
+    typeComment('draft');
+    await releaseSelect();
+    check(chips().length === settled && !isOpen(), 'A comment must not attach to an emptied selection.');
+
+    // Removing a chip closes its editor: Remove can never hit another chip.
+    marks()[0].querySelector('.hlb').click();
+    await sleep(50);
+    chips()[0].querySelector('button').click(); // keyboard-style activation: no mousedown
+    await sleep(50);
+    check(!popover.classList.contains('show'), 'Removing a chip must close its open editor.');
+    root.querySelector('.cpop-rm').click();
+    await sleep(50);
+    check(chips().length === settled - 1, 'Remove must not delete an unrelated chip.');
+
+    // Hiding the box while picking deselects without opening the input.
+    await holdSelect();
+    click(third);
+    key('keydown', { key: 'e', code: 'KeyE', metaKey: true });
+    await sleep(250);
+    check(!popover.classList.contains('show'), 'Hiding the box mid-selection must not open the comment input.');
+    key('keyup', { key: 'Meta', code: 'MetaLeft' });
+    key('keydown', { key: 'e', code: 'KeyE', metaKey: true });
+    await sleep(50);
+    check(!root.querySelector('.hla.draft'), 'Hiding the box mid-selection must deselect.');
   } catch (error) {
     errors.push(error.stack);
   }

@@ -3036,7 +3036,7 @@ import {
       }
       const x = document.createElement('button');
       x.textContent = '✕';
-      x.onclick = (e) => { e.stopPropagation(); store.chips.splice(i, 1); clearChipCue(); render(); };
+      x.onclick = (e) => { e.stopPropagation(); removeChip(c); };
       el.append(x);
       ui.chips.appendChild(el);
     });
@@ -3348,6 +3348,8 @@ import {
         }));
       }
       store.draft = draft.elements.length ? draft : null;
+      // Nothing left to comment on: an open input must not outlive its selection.
+      if (!store.draft && commentTarget && commentTarget.kind === COMMENT_KIND.DRAFT) hideCommentPopover();
     }
     // Stay in select mode: it ends when the held modifier is released
     // (momentary), or via Esc / the ⌖ button (toggled).
@@ -3546,7 +3548,7 @@ import {
       toast('comment updated');
     } else if (t.chip.elements) {
       // An element chip is its comment: saving empty removes it.
-      store.chips.splice(store.chips.indexOf(t.chip), 1);
+      store.chips = store.chips.filter((other) => other !== t.chip);
       toast('comment removed');
     } else {
       // A text chip stays as plain quoted context.
@@ -3593,6 +3595,8 @@ import {
   // elements were picked.
   const commentDraftSelection = () => {
     const isOpen = !!commentTarget && commentTarget.kind === COMMENT_KIND.DRAFT;
+    // Hiding the box ends select mode too: there is nowhere to comment, so deselect.
+    if (store.box === 'hidden') store.draft = null;
     if (!store.draft) {
       if (isOpen) hideCommentPopover();
       return;
@@ -3646,12 +3650,17 @@ import {
     if (rangeEl) scrollAnchorIntoView(rangeEl);
     editChipComment(c, el.getBoundingClientRect());
   };
+  // removeChip drops one chip and closes its editor if open, so no
+  // editor is left pointing at a chip that is gone.
+  const removeChip = (c) => {
+    if (commentTarget && commentTarget.chip === c) hideCommentPopover();
+    store.chips = store.chips.filter((other) => other !== c);
+    clearChipCue();
+    render();
+  };
   ui.cpopRemove.onclick = () => {
     const t = commentTarget;
-    if (!t || t.kind !== COMMENT_KIND.EDIT) return;
-    store.chips.splice(store.chips.indexOf(t.chip), 1);
-    hideCommentPopover();
-    render();
+    if (t && t.kind === COMMENT_KIND.EDIT) removeChip(t.chip);
   };
 
   const onSelectionMouseUp = (e) => {
