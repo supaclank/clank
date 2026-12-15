@@ -23,6 +23,7 @@ import (
 	"github.com/supaclank/clank/internal/host"
 	"github.com/supaclank/clank/internal/host/hosttest"
 	hostmux "github.com/supaclank/clank/internal/host/mux"
+	"github.com/supaclank/clank/internal/tui"
 	"github.com/supaclank/clank/pkg/auth"
 	"github.com/supaclank/clank/pkg/gateway"
 	"github.com/supaclank/clank/pkg/provisioner"
@@ -95,7 +96,7 @@ func TestEnsureAgentConnected_NoCredentials(t *testing.T) {
 	var out bytes.Buffer
 	// Non-TTY in/out: the flow reports rather than opening a UI nobody
 	// can drive.
-	got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out)
+	got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out)
 
 	if got == agentConnectUnknown {
 		t.Fatalf("catalog read failed — the connect check never reached the host. Output:\n%s", out.String())
@@ -128,7 +129,7 @@ func TestEnsureAgentConnected_EnvCredentialIsEnough(t *testing.T) {
 	defer cancel()
 
 	var out bytes.Buffer
-	if got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnected {
+	if got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnected {
 		t.Fatalf("state = %v, want agentConnected. Output:\n%s", got, out.String())
 	}
 	if out.Len() != 0 {
@@ -144,7 +145,7 @@ func TestEnsureAgentConnected_EnvCredentialNeedsHarnessAllow(t *testing.T) {
 	defer cancel()
 
 	var out bytes.Buffer
-	if got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentNotConnected {
+	if got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentNotConnected {
 		t.Fatalf("state = %v, want agentNotConnected before allow. Output:\n%s", got, out.String())
 	}
 }
@@ -167,7 +168,7 @@ func TestEnsureAgentConnected_BackendFlagChecksThatBackendSpecifically(t *testin
 	defer cancel()
 
 	var out bytes.Buffer
-	got := ensureAgentConnected(ctx, client, agent.BackendOpenCode, strings.NewReader(""), &out)
+	got, _ := ensureAgentConnected(ctx, client, agent.BackendOpenCode, strings.NewReader(""), &out)
 	if got != agentNotConnected {
 		t.Fatalf("state = %v, want agentNotConnected — claude-code being connected must not "+
 			"excuse an unconnected opencode. Output:\n%s", got, out.String())
@@ -198,7 +199,7 @@ func TestEnsureAgentConnected_UnreachableHostIsUnknown(t *testing.T) {
 
 	var out bytes.Buffer
 	client := daemonclient.NewTCPClient("http://"+addr, "")
-	if got := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnectUnknown {
+	if got, _ := ensureAgentConnected(ctx, client, "", strings.NewReader(""), &out); got != agentConnectUnknown {
 		t.Fatalf("state = %v, want agentConnectUnknown", got)
 	}
 	if out.Len() != 0 {
@@ -328,12 +329,46 @@ func TestAdoptDefaultBackend_ConcurrentCallsAdoptExactlyOnce(t *testing.T) {
 // back to the default agent.
 func TestOfferPreviewAgentConnect_RejectsUnknownBackend(t *testing.T) {
 	t.Parallel()
-	err := offerPreviewAgentConnect(context.Background(), nil, "not-an-agent", strings.NewReader(""), &bytes.Buffer{})
+	_, err := offerPreviewAgentConnect(context.Background(), nil, "not-an-agent", strings.NewReader(""), &bytes.Buffer{})
 	if err == nil {
 		t.Fatal("an unknown --backend must be an error, not a fallback")
 	}
 	if !strings.Contains(err.Error(), "not-an-agent") {
 		t.Errorf("error does not name the bad value: %v", err)
+	}
+}
+
+// The connect UI can end with a result and an error at once; which one
+// decides the preview's next step is easy to get backwards.
+func TestClassifyConnectUIResult(t *testing.T) {
+	t.Parallel()
+	saveErr := errors.New("save default backend: read-only file system")
+	connected := tui.ConnectResult{Backend: agent.BackendClaudeCode, IsAllowed: true, IsConnected: true}
+	canceledAfterConnect := connected
+	canceledAfterConnect.IsCanceled = true
+	failedAfterConnect := connected
+	failedAfterConnect.ErrorMessage = "allow harness: boom"
+
+	cases := map[string]struct {
+		result tui.ConnectResult
+		err    error
+		want   connectUIOutcome
+	}{
+		"connected":                             {connected, nil, connectUIConnected},
+		"connected but default save failed":     {connected, saveErr, connectUIConnected},
+		"canceled":                              {tui.ConnectResult{IsCanceled: true}, nil, connectUIDeclined},
+		"canceled wins over a failed save":      {canceledAfterConnect, saveErr, connectUIDeclined},
+		"ended with nothing connected":          {tui.ConnectResult{}, nil, connectUIDeclined},
+		"program error":                         {tui.ConnectResult{}, errors.New("run connect: boom"), connectUIFailed},
+		"error screen after an earlier connect": {failedAfterConnect, errors.New("connect: allow harness: boom"), connectUIFailed},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := classifyConnectUIResult(tc.result, tc.err); got != tc.want {
+				t.Errorf("classifyConnectUIResult(%+v, %v) = %v, want %v", tc.result, tc.err, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -36,6 +36,11 @@ type ConnectResult struct {
 	IsAllowed    bool
 	IsConnected  bool
 	ProviderName string
+	// ErrorMessage is set when the run ended on the error screen.
+	ErrorMessage string
+	// IsCanceled reports that the user backed out with q, esc or ctrl+c
+	// rather than finishing or continuing.
+	IsCanceled bool
 }
 
 // connectPhase tracks the allow, detection, and authentication flow. The
@@ -58,6 +63,7 @@ const (
 	connectPickerQuestion     = "Which harnesses should Clank be allowed to connect to?"
 	connectNeedsApprovalLabel = "needs approval"
 	connectPickerHelp         = "↑↓ navigate · enter review · q quit"
+	connectPickerContinueHelp = "↑↓ navigate · enter review · c continue · q quit"
 	connectAllowQuestion      = "Allow Clank to connect to and control %s?\n"
 )
 
@@ -106,6 +112,10 @@ type connectBackendRow struct {
 	ProviderName string
 }
 
+func (r connectBackendRow) isConnected() bool {
+	return r.IsAllowed && r.ProviderName != ""
+}
+
 // NewConnectModel returns the connect program. A non-empty backend skips the
 // picker; an empty one starts with the full harness list.
 func NewConnectModel(caller ProviderAuthCaller, backend agent.BackendType) *ConnectModel {
@@ -128,6 +138,9 @@ func (m *ConnectModel) Result() ConnectResult {
 		m.result.IsAllowed = true
 		m.result.IsConnected = true
 		m.result.ProviderName = m.providerAuth.activeProvider.DisplayName
+	}
+	if m.phase == connectPhaseError {
+		m.result.ErrorMessage = m.errMsg
 	}
 	return m.result
 }
@@ -159,6 +172,13 @@ func (m *ConnectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.providerAuth = providerAuthModel{}
 			return m, nil
 		}
+		if m.providerAuth.phase == providerPhaseError {
+			// Dismissing a failure that left no provider list is not a cancel.
+			m.phase = connectPhaseError
+			m.errMsg = m.providerAuth.errMsg
+			return m, tea.Quit
+		}
+		m.result.IsCanceled = true
 		return m, tea.Quit
 
 	case connectProvidersLoadedMsg:
@@ -208,6 +228,7 @@ func (m *ConnectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Quitting is the root program's business — the inbox owned it
 		// before, and providerAuthModel only knows esc.
 		if m.isQuitKey(msg) {
+			m.result.IsCanceled = m.isCancelKey(msg)
 			return m, m.quitCmd()
 		}
 		if m.phase != connectPhaseProvider {
@@ -243,6 +264,16 @@ func (m *ConnectModel) isQuitKey(msg tea.KeyPressMsg) bool {
 	return key.Matches(msg, key.NewBinding(key.WithKeys("q", "Q")))
 }
 
+// isCancelKey reports whether quit key msg backs out of the run. On a
+// success screen only ctrl+c does: q there dismisses a finished connect.
+func (m *ConnectModel) isCancelKey(msg tea.KeyPressMsg) bool {
+	if key.Matches(msg, key.NewBinding(key.WithKeys("ctrl+c"))) {
+		return true
+	}
+	isProviderSuccess := m.phase == connectPhaseProvider && m.providerAuth.phase == providerPhaseSuccess
+	return m.phase != connectPhaseReady && !isProviderSuccess
+}
+
 // quitCmd ends the program, first aborting any flow still running on
 // the host: this process exiting does not stop a device poll or a
 // setup-token PTY that clank-host started on its behalf.
@@ -253,9 +284,25 @@ func (m *ConnectModel) quitCmd() tea.Cmd {
 	return tea.Quit
 }
 
+// continueRow returns the connected harness the picker's continue
+// action proceeds with: the highlighted row when it is connected,
+// otherwise the first connected one.
+func (m *ConnectModel) continueRow() (connectBackendRow, bool) {
+	if m.cursor >= 0 && m.cursor < len(m.backends) && m.backends[m.cursor].isConnected() {
+		return m.backends[m.cursor], true
+	}
+	for _, row := range m.backends {
+		if row.isConnected() {
+			return row, true
+		}
+	}
+	return connectBackendRow{}, false
+}
+
 func (m *ConnectModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	msg = normalizeKeyCase(msg)
 	if key.Matches(msg, key.NewBinding(key.WithKeys("esc"))) && m.phase != connectPhaseAllow {
+		m.result.IsCanceled = m.phase != connectPhaseReady
 		return m, tea.Quit
 	}
 
@@ -287,6 +334,14 @@ func (m *ConnectModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 				m.phase = connectPhaseAllow
 			}
+		case key.Matches(msg, key.NewBinding(key.WithKeys("c", "C"))):
+			if row, ok := m.continueRow(); ok {
+				m.result.Backend = row.Backend
+				m.result.IsAllowed = true
+				m.result.IsConnected = true
+				m.result.ProviderName = row.ProviderName
+				return m, tea.Quit
+			}
 		}
 
 	case connectPhaseAllow:
@@ -299,6 +354,7 @@ func (m *ConnectModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.phase = connectPhasePickBackend
 				return m, nil
 			}
+			m.result.IsCanceled = true
 			return m, tea.Quit
 		}
 
@@ -491,8 +547,12 @@ func (m *ConnectModel) body() string {
 			sb.WriteString("\n")
 		}
 		sb.WriteString("\n")
+		help := connectPickerHelp
+		if _, ok := m.continueRow(); ok {
+			help = connectPickerContinueHelp
+		}
 		sb.WriteString(lipgloss.NewStyle().Foreground(dimColor).
-			Render(connectPickerHelp))
+			Render(help))
 	}
 
 	return lipgloss.NewStyle().Padding(1, 2).Render(sb.String())

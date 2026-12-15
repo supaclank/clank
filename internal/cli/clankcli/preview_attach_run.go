@@ -32,7 +32,7 @@ func runAttachedPreview(projectDir string, upstreamURL *url.URL, backend string,
 	// before the proxy takes over the terminal.
 	attachedSession, err := resolveAttachSession(sigCtx, client, attachSession, projectDir, os.Stdin, os.Stdout)
 	if errors.Is(err, errPreviewAttachAborted) {
-		fmt.Println("Preview canceled.")
+		fmt.Println(previewCanceledNotice)
 		return nil
 	}
 	if err != nil {
@@ -45,7 +45,12 @@ func runAttachedPreview(projectDir string, upstreamURL *url.URL, backend string,
 		}
 		backend = string(bt)
 	}
-	if err := offerPreviewAgentConnect(sigCtx, client, backend, os.Stdin, os.Stdout); err != nil {
+	backend, err = offerPreviewAgentConnect(sigCtx, client, backend, os.Stdin, os.Stdout)
+	if err != nil {
+		if errors.Is(err, errPreviewConnectAborted) {
+			fmt.Println(previewCanceledNotice)
+			return nil
+		}
 		return err
 	}
 
