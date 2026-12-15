@@ -68,13 +68,20 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 	}
 
 	result, err := showConnectUI(ctx, client, backendFlag, in, out)
-	if err != nil {
+	if result.IsCanceled {
+		return agentConnectDeclined, ""
+	}
+	if err != nil && (result.ErrorMessage != "" || !result.IsConnected) {
 		fmt.Fprintf(out, "Could not connect an agent: %v\n", err)
 		// The error is the last harness reviewed; another one may have
 		// been connected earlier in the same run.
 		return readAgentConnectState(ctx, client, backendFlag), ""
 	}
-	if result.IsCanceled || !result.IsConnected {
+	if err != nil {
+		// Connected, but the default could not be saved: still use it.
+		fmt.Fprintf(out, "warning: %v\n", err)
+	}
+	if !result.IsConnected {
 		return agentConnectDeclined, ""
 	}
 	fmt.Fprintf(out, "Allowed %s.\n", result.Backend)

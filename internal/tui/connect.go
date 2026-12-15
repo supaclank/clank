@@ -172,6 +172,12 @@ func (m *ConnectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.providerAuth = providerAuthModel{}
 			return m, nil
 		}
+		if m.providerAuth.phase == providerPhaseError {
+			// Dismissing a failure that left no provider list is not a cancel.
+			m.phase = connectPhaseError
+			m.errMsg = m.providerAuth.errMsg
+			return m, tea.Quit
+		}
 		m.result.IsCanceled = true
 		return m, tea.Quit
 

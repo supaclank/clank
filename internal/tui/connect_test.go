@@ -537,3 +537,26 @@ func TestConnectModel_SuccessScreenOnlyCtrlCCancels(t *testing.T) {
 		t.Errorf("ctrl+c at success: Result() = %+v, want IsCanceled", got)
 	}
 }
+
+// A provider-list failure on a named-backend run leaves nothing to go
+// back to; dismissing it must report the error, not a cancellation.
+func TestConnectModel_DismissingProviderListFailureReportsTheError(t *testing.T) {
+	t.Parallel()
+	m := NewConnectModel(nil, agent.BackendClaudeCode)
+	m.phase = connectPhaseProvider
+	m.providerAuth.phase = providerPhaseError
+	m.providerAuth.errMsg = errCatalogUnreachable.Error()
+
+	model, cmd := m.Update(keyPress("enter"))
+	if cmd == nil {
+		t.Fatal("enter on the failure screen must dismiss it")
+	}
+	model, cmd = model.(*ConnectModel).Update(cmd())
+	if !isQuitCmd(cmd) {
+		t.Fatal("dismissing the failure must end a named-backend run")
+	}
+	got := model.(*ConnectModel).Result()
+	if got.IsCanceled || got.ErrorMessage != errCatalogUnreachable.Error() {
+		t.Errorf("Result() = %+v, want the error reported and no cancellation", got)
+	}
+}
