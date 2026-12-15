@@ -132,6 +132,17 @@
     document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }));
     await sleep(50);
     check(chips().length === 2 && !chips()[1].classList.contains('cmt'), 'Clicking away must keep the selection as plain context.');
+
+    // Without a comment nothing is grouped: each element is attached on its own, once.
+    await holdSelect();
+    click(second);
+    click(third);
+    await releaseSelect();
+    typeComment('');
+    await sleep(50);
+    const labels = chips().map((c) => c.textContent);
+    check(chips().length === 3 && !labels.slice(1).some((l) => l.includes('elements')),
+      `An uncommented selection must attach its elements separately, without duplicates (got ${labels.join(' | ')}).`);
   } catch (error) {
     errors.push(error.stack);
   }

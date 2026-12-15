@@ -3554,13 +3554,20 @@ import {
     ui.input.setSelectionRange(end, end);
   };
 
-  // attachDraft turns the pending selection into a chip; an empty
-  // comment leaves it as plain context.
+  // attachDraft turns the pending selection into chips. A comment is
+  // what makes a group: without one, each element is attached on its
+  // own as plain context, once.
+  const isPlainChipOf = (node) => (c) => !c.comment && !!c.elements && c.elements.length === 1 && c.elements[0].node === node;
   const attachDraft = (comment) => {
-    const chip = { elements: store.draft.elements };
-    if (comment) chip.comment = comment;
-    store.chips.push(chip);
+    const { elements } = store.draft;
     store.draft = null;
+    if (comment) {
+      store.chips.push({ elements, comment });
+      return;
+    }
+    for (const e of elements) {
+      if (!store.chips.some(isPlainChipOf(e.node))) store.chips.push({ elements: [e] });
+    }
   };
 
   // commitOpenComment keeps what an open selection comment holds when
