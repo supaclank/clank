@@ -8,7 +8,7 @@ import {
   pushPermission, dropPermission, customAllowed, toggleSelection,
   buildAnswers, collectPlanParts, planTextFor, textFromParts,
   upsertTranscriptPart, toolSummary, createStreamPartTracker,
-  buildPreviewContext, composerTextForSend,
+  buildPreviewContext, chipLabel, composerTextForSend,
   previewGitRef, initialSessionId,
   COMMENTS_DEFAULT_PROMPT,
 } from './chat.js';
@@ -279,8 +279,8 @@ test('buildPreviewContext: comments numbered with anchors, plain chips separate'
   const ctx = buildPreviewContext({
     chips: [
       { label: '“Getting sta…”', detail: 'text selection on /README.md', text: 'Getting started', comment: 'make this friendlier' },
-      { label: 'app.jsx:12', detail: 'src/app.jsx:12:3', html: '<h1>Hi</h1>', comment: 'wrong copy' },
-      { label: '<p>', detail: 'div > p', html: '<p>x</p>' },
+      { elements: [{ label: 'app.jsx:12', detail: 'src/app.jsx:12:3', html: '<h1>Hi</h1>' }], comment: 'wrong copy' },
+      { elements: [{ label: '<p>', detail: 'div > p', html: '<p>x</p>' }] },
     ],
     route: '/README.md',
     viewport: '800x600',
@@ -307,9 +307,39 @@ test('buildPreviewContext: multi-line selections quote every line', () => {
 
 test('buildPreviewContext: multi-line comments (Shift+Enter) keep their lines indented', () => {
   const ctx = buildPreviewContext({
-    chips: [{ label: 'x', detail: 'div > p', html: '<p>x</p>', comment: 'first line\nsecond line' }],
+    chips: [{ elements: [{ label: 'x', detail: 'div > p', html: '<p>x</p>' }], comment: 'first line\nsecond line' }],
   });
   assert.match(ctx, /   comment: first line\n   second line/);
+});
+
+test('buildPreviewContext: a group of elements shares one comment', () => {
+  const group = {
+    elements: [
+      { label: 'nav.jsx:4', detail: 'src/nav.jsx:4:5', html: '<a>Home</a>' },
+      { label: 'nav.jsx:5', detail: 'src/nav.jsx:5:5', html: '<a>Docs</a>' },
+    ],
+    comment: 'same hover color',
+  };
+  const ctx = buildPreviewContext({ chips: [group] });
+  assert.match(ctx, /1\. group of 2 elements:\n   - src\/nav\.jsx:4:5\n     html: <a>Home<\/a>\n   - src\/nav\.jsx:5:5\n     html: <a>Docs<\/a>\n   comment: same hover color/);
+});
+
+test('buildPreviewContext: one element may belong to several comments', () => {
+  const link = { label: 'nav.jsx:4', detail: 'src/nav.jsx:4:5', html: '<a>Home</a>' };
+  const ctx = buildPreviewContext({
+    chips: [
+      { elements: [link], comment: 'rename to Start' },
+      { elements: [link, { label: 'nav.jsx:5', detail: 'src/nav.jsx:5:5', html: '<a>Docs</a>' }], comment: 'bolder' },
+    ],
+  });
+  assert.match(ctx, /1\. src\/nav\.jsx:4:5\n   html: <a>Home<\/a>\n   comment: rename to Start/);
+  assert.match(ctx, /2\. group of 2 elements:\n   - src\/nav\.jsx:4:5/);
+});
+
+test('chipLabel: text label, lone element position, or group size', () => {
+  assert.equal(chipLabel({ label: '“hi”', detail: 'd', text: 'hi' }), '“hi”');
+  assert.equal(chipLabel({ elements: [{ label: 'a.jsx:1' }] }), 'a.jsx:1');
+  assert.equal(chipLabel({ elements: [{ label: 'a.jsx:1' }, { label: 'b.jsx:2' }] }), '2 elements');
 });
 
 test('buildPreviewContext: nothing attached yields the empty string', () => {

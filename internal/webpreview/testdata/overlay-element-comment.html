@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Overlay element selection comments</title>
+<body style="margin:0">
+<button id="first" style="position:absolute;left:120px;top:100px;width:140px;height:40px">First</button>
+<button id="second" style="position:absolute;left:120px;top:150px;width:140px;height:40px">Second</button>
+<button id="third" style="position:absolute;left:120px;top:200px;width:140px;height:40px">Third</button>
+<div style="height:3000px"></div>
+<script>window.__CLANK_PREVIEW = { launcher_seen: true };</script>
+<script type="module">
+  const errors = [];
+  const check = (condition, message) => {
+    if (!condition) errors.push(message);
+  };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const key = (type, init) => window.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, composed: true, ...init }));
+  const click = (el) => {
+    const r = el.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + 10, clientY: r.top + 10 };
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click']) el.dispatchEvent(new MouseEvent(type, at));
+  };
+  const holdSelect = async () => {
+    key('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true });
+    await sleep(350); // past the modifier-hold beat: select mode is on
+  };
+  const releaseSelect = async () => {
+    key('keyup', { key: 'Meta', code: 'MetaLeft' });
+    await sleep(250); // past the popover's entrance animation
+  };
+  try {
+    await import('/__clank/overlay.js');
+    const root = document.getElementById('clank-overlay-host').firstElementChild.shadowRoot;
+    const popover = root.querySelector('.cpop');
+    const input = root.querySelector('.cpop-in');
+    const isOpen = () => popover.classList.contains('show') && getComputedStyle(popover).opacity !== '0';
+    const chips = () => [...root.querySelectorAll('.chips .chip.editable')];
+    const marks = () => [...root.querySelectorAll('.hla')];
+    const typeComment = (text) => {
+      input.value = text;
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    };
+    const [first, second, third] = ['first', 'second', 'third'].map((id) => document.getElementById(id));
+
+    check(getComputedStyle(popover).visibility === 'hidden', 'The comment popover must start hidden.');
+    key('keydown', { key: 'e', code: 'KeyE', metaKey: true }); // summon the box
+
+    // A group: two picks in one hold, no popover in the way while picking.
+    const before = document.documentElement.scrollHeight;
+    await holdSelect();
+    click(first);
+    await sleep(30);
+    check(!isOpen(), 'No comment popover may appear while elements are still being picked.');
+    click(second);
+    await sleep(30);
+    check(marks().length === 2, 'Each picked element must be outlined.');
+    check(chips().length === 0, 'A selection in progress is not a chip yet.');
+    await releaseSelect();
+    check(isOpen(), 'Releasing the modifier must open the comment popover.');
+    check(root.activeElement === input, 'The popover input must be focused once select mode ends.');
+    check(marks().length === 2, 'The selection must stay outlined after the modifier is released.');
+    let box = popover.getBoundingClientRect();
+    check(Math.abs(box.top - second.getBoundingClientRect().bottom - 8) < 1,
+      `The popover must sit under the last-picked element (got top ${box.top}).`);
+    check(document.documentElement.scrollHeight === before, 'Opening the popover must not change page layout.');
+
+    // Holding again extends the same selection and keeps the typed draft.
+    input.value = 'same col';
+    await holdSelect();
+    check(!isOpen() && root.activeElement === input, 'Select mode must park the popover without dropping its focus.');
+    click(third);
+    await releaseSelect();
+    check(marks().length === 3 && isOpen() && input.value === 'same col',
+      'Picking more must extend the selection and keep the draft comment.');
+
+    scrollTo(0, 60);
+    await sleep(50);
+    box = popover.getBoundingClientRect();
+    check(Math.abs(box.top - third.getBoundingClientRect().bottom - 8) < 1, 'The popover must follow its element on scroll.');
+    check(Math.abs(marks()[0].getBoundingClientRect().top - first.getBoundingClientRect().top) < 1,
+      'Selection outlines must follow their elements on scroll.');
+
+    typeComment('same color for all three');
+    await sleep(50);
+    check(!isOpen(), 'Enter must close the popover.');
+    check(chips().length === 1 && chips()[0].textContent.includes('3 elements') && chips()[0].textContent.includes('same color for all three'),
+      'Enter must pin one comment to the whole group.');
+    check(marks().length === 3, 'Commented elements must stay outlined until sent or removed.');
+    check(root.activeElement === root.querySelector('.compose'), 'Enter must hand focus to the composer.');
+
+    // The same element can carry a second, separate comment.
+    await holdSelect();
+    click(first);
+    await releaseSelect();
+    typeComment('rename to Start');
+    await sleep(50);
+    check(chips().length === 2 && chips()[1].textContent.includes('rename to Start'),
+      'An element already in a group must accept its own comment.');
+    check(marks().length === 3, 'An element in two comments must keep a single outline.');
+    const badges = [...marks()[0].querySelectorAll('.hlb')].map((b) => b.textContent);
+    check(badges.join() === '1,2', `The shared element must carry both comment numbers (got ${badges}).`);
+
+    // A badge on the page reopens its comment in place.
+    marks()[0].querySelectorAll('.hlb')[1].click();
+    await sleep(50);
+    check(isOpen() && input.value === 'rename to Start', 'Clicking a badge must reopen its comment beside the element.');
+    root.querySelector('.cpop-rm').click();
+    await sleep(50);
+    check(chips().length === 1 && !isOpen(), 'Remove must drop that comment only.');
+
+    // Esc deselects an unconfirmed selection.
+    await holdSelect();
+    click(second);
+    await releaseSelect();
+    key('keydown', { key: 'Escape', code: 'Escape' });
+    await sleep(50);
+    check(chips().length === 1 && !isOpen() && !root.querySelector('.hla.draft'), 'Esc must deselect an unconfirmed selection.');
+
+    // Clicking elsewhere keeps the selection as context instead of losing it.
+    await holdSelect();
+    click(second);
+    await releaseSelect();
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }));
+    await sleep(50);
+    check(chips().length === 2 && !chips()[1].classList.contains('cmt'), 'Clicking away must keep the selection as plain context.');
+  } catch (error) {
+    errors.push(error.stack);
+  }
+  await fetch('/test-result', { method: 'POST', body: errors.length ? errors.join('\n') : 'PASS' });
+</script>
+</body>
+</html>

@@ -217,10 +217,10 @@ func TestOverlayInlineCommentWiring(t *testing.T) {
 	if !strings.Contains(js, "editChipComment(c, el.getBoundingClientRect())") {
 		t.Error("overlay.js chips must open the prefilled comment editor on click")
 	}
-	// One chip per ⌘-selected element: a re-click deselects (toggle),
-	// never duplicates.
-	if !strings.Contains(js, "store.chips.findIndex((c) => c.node === hoverEl)") {
-		t.Error("overlay.js inspector clicks must dedupe by anchored element node")
+	// One entry per element within a selection: a re-click deselects
+	// (toggle), never duplicates. Other chips may hold the same element.
+	if !strings.Contains(js, "draft.elements.findIndex((el) => el.node === hoverEl)") {
+		t.Error("overlay.js inspector clicks must dedupe within the pending selection by element node")
 	}
 	// The pending mark adopts the page's own ::selection color (with the
 	// blue fallback), and ⌘C in the focused popover copies the anchor
@@ -257,19 +257,19 @@ func TestOverlayInlineCommentWiring(t *testing.T) {
 	}
 }
 
-// TestOverlaySelectModeWiring pins the select-mode affordances: elements
-// already in context outline their bounding boxes while ⌘ is held
-// (repositioned on scroll), and chips cue their page anchor on hover
-// and while their comment editor is open.
+// TestOverlaySelectModeWiring pins the selection affordances: selected
+// and attached elements stay outlined after select mode ends
+// (repositioned on scroll), the comment input opens when it ends, and
+// chips cue their page anchor on hover and while being edited.
 func TestOverlaySelectModeWiring(t *testing.T) {
 	t.Parallel()
 	js := string(overlayJS)
 	for _, want := range []string{
-		"syncAttachedBoxes",
-		"repositionAttachedBoxes",
-		`<div class="hla chiphl"`,
+		"syncSelectionMarks",
+		"repositionSelectionMarks",
+		"commentDraftSelection();",
 		"hoverChipCue(c)",
-		"showChipBox(c.node)",
+		"setHotChip(c)",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("overlay.js select-mode wiring missing %q", want)
