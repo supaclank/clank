@@ -49,6 +49,7 @@ import {
 } from './boxpos.js';
 import {
   COMMENT_PLACEMENT, elementAnchorOffset, elementAnchorRect, isAnchorOffscreen, placeCommentPopover,
+  pointerAnchorOffset,
 } from './commentpos.js';
 import {
   LAUNCHER_SEEN_PATH, launcherActivity, launcherMorphGeometry, launcherShortcut,
@@ -3483,9 +3484,12 @@ import {
 
   const COMMENT_COPY = {
     [COMMENT_KIND.TEXT]: { placeholder: 'Comment for the agent…', hint: '<kbd>Enter</kbd> add · <kbd>Esc</kbd> dismiss' },
-    [COMMENT_KIND.DRAFT]: { placeholder: 'Comment on the selection…', hint: '<kbd>Enter</kbd> add · <kbd>Esc</kbd> deselect' },
+    [COMMENT_KIND.DRAFT]: { placeholder: '', hint: '<kbd>Enter</kbd> add · <kbd>Esc</kbd> deselect' },
     [COMMENT_KIND.EDIT]: { placeholder: 'Comment…', hint: '<kbd>Enter</kbd> save · <kbd>Esc</kbd> cancel' },
   };
+
+  const draftPlaceholder = (count) =>
+    (count === 1 ? 'Comment on this element…' : `Comment on these ${count} elements…`);
 
   const showCommentPopover = (target, rect) => {
     commentTarget = target;
@@ -3578,17 +3582,23 @@ import {
   };
 
   // commentDraftSelection runs when select mode ends: the comment input
-  // opens beside the last-picked element, or follows the selection if it
-  // was already open while more elements were picked.
+  // opens, or follows the selection if it was already open while more
+  // elements were picked.
   const commentDraftSelection = () => {
     const isOpen = !!commentTarget && commentTarget.kind === COMMENT_KIND.DRAFT;
     if (!store.draft) {
       if (isOpen) hideCommentPopover();
       return;
     }
-    const anchorNode = store.draft.elements[store.draft.elements.length - 1].node;
-    const offset = store.draft.offsets.get(anchorNode);
-    const rect = elementAnchorRect(anchorNode.getBoundingClientRect(), offset);
+    const count = store.draft.elements.length;
+    const anchorNode = store.draft.elements[count - 1].node;
+    const nodeRect = anchorNode.getBoundingClientRect();
+    // One element: the input sits at it. A group: at the cursor, so it
+    // doesn't read as a comment on the last-picked member alone.
+    const offset = count === 1
+      ? store.draft.offsets.get(anchorNode)
+      : pointerAnchorOffset({ rect: nodeRect, pointer: { x: mouseX, y: mouseY } });
+    const rect = elementAnchorRect(nodeRect, offset);
     if (isOpen) {
       Object.assign(commentTarget, { anchorNode, offset });
       positionCommentPopover(rect);
@@ -3596,6 +3606,7 @@ import {
     } else {
       showCommentPopover({ kind: COMMENT_KIND.DRAFT, anchorNode, offset }, rect);
     }
+    ui.cpopIn.placeholder = draftPlaceholder(count);
   };
 
   // editChipComment reopens the popover on an existing chip, prefilled.

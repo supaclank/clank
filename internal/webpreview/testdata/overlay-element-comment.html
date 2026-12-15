@@ -59,9 +59,13 @@
     check(isOpen(), 'Releasing the modifier must open the comment popover.');
     check(root.activeElement === input, 'The popover input must be focused once select mode ends.');
     check(marks().length === 2, 'The selection must stay outlined after the modifier is released.');
+    // click() leaves the cursor 10px into the element; the popover opens
+    // 12px clearance + 8px gap under it.
+    const underCursor = (el) => el.getBoundingClientRect().top + 10 + 12 + 8;
     let box = popover.getBoundingClientRect();
-    check(Math.abs(box.top - second.getBoundingClientRect().bottom - 8) < 1,
-      `The popover must sit under the last-picked element (got top ${box.top}).`);
+    check(Math.abs(box.top - underCursor(second)) < 1 && Math.abs(box.left - second.getBoundingClientRect().left - 10) < 1,
+      `A group's popover must open under the cursor, not at one element's edge (got ${box.left},${box.top}).`);
+    check(input.placeholder === 'Comment on these 2 elements…', `The group placeholder must be plural (got ${input.placeholder}).`);
     check(document.documentElement.scrollHeight === before, 'Opening the popover must not change page layout.');
 
     // Holding again extends the same selection and keeps the typed draft.
@@ -76,7 +80,7 @@
     scrollTo(0, 60);
     await sleep(50);
     box = popover.getBoundingClientRect();
-    check(Math.abs(box.top - third.getBoundingClientRect().bottom - 8) < 1, 'The popover must follow its element on scroll.');
+    check(Math.abs(box.top - underCursor(third)) < 1, 'The popover must follow the page on scroll.');
     check(Math.abs(marks()[0].getBoundingClientRect().top - first.getBoundingClientRect().top) < 1,
       'Selection outlines must follow their elements on scroll.');
 
@@ -92,6 +96,10 @@
     await holdSelect();
     click(first);
     await releaseSelect();
+    box = popover.getBoundingClientRect();
+    check(Math.abs(box.top - first.getBoundingClientRect().bottom - 8) < 1 && Math.abs(box.left - first.getBoundingClientRect().left) < 1,
+      'A single element\'s popover must sit right under that element.');
+    check(input.placeholder === 'Comment on this element…', 'The single-element placeholder must be singular.');
     typeComment('rename to Start');
     await sleep(50);
     check(chips().length === 2 && chips()[1].textContent.includes('rename to Start'),

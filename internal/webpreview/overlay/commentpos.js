@@ -40,6 +40,17 @@ export const elementAnchorOffset = ({ rect, pointer, viewport }) => ({
   y: rect.height > viewport.height * POINTER_ANCHOR_VIEWPORT_HEIGHT_RATIO ? pointer.y - rect.top : null,
 });
 
+// Air between the cursor and a popover opened at it.
+export const POINTER_CLEARANCE = 12;
+
+// pointerAnchorOffset anchors the popover just under the cursor rather
+// than at any one element: a group comment belongs to no single member.
+// Relative to `rect` so the anchor still follows the page on scroll.
+export const pointerAnchorOffset = ({ rect, pointer }) => ({
+  x: pointer.x - rect.left,
+  y: pointer.y - rect.top + POINTER_CLEARANCE,
+});
+
 // elementAnchorRect resolves the anchor for the element's current rect.
 export const elementAnchorRect = (rect, offset) => {
   const left = offset.x === null ? rect.left : rect.left + offset.x;

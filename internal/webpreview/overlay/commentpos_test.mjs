@@ -7,10 +7,12 @@ import {
   COMMENT_EDGE_MARGIN,
   COMMENT_PLACEMENT,
   POINTER_ANCHOR_MIN_WIDTH,
+  POINTER_CLEARANCE,
   elementAnchorOffset,
   elementAnchorRect,
   isAnchorOffscreen,
   placeCommentPopover,
+  pointerAnchorOffset,
 } from './commentpos.js';
 
 const viewport = { width: 1200, height: 800 };
@@ -80,4 +82,13 @@ test('an anchor is offscreen only when fully outside the viewport', () => {
   assert.equal(isAnchorOffscreen({ top: -50, bottom: -1 }, viewport), true);
   assert.equal(isAnchorOffscreen({ top: 801, bottom: 840 }, viewport), true);
   assert.equal(isAnchorOffscreen({ top: -10, bottom: 5 }, viewport), false);
+});
+
+test('a group comment anchors under the cursor, not at an element edge', () => {
+  const rect = { left: 100, top: 200, bottom: 240, width: 120, height: 40 };
+  const offset = pointerAnchorOffset({ rect, pointer: { x: 130, y: 215 } });
+  const y = 215 + POINTER_CLEARANCE;
+  assert.deepEqual(elementAnchorRect(rect, offset), { left: 130, top: y, bottom: y });
+  const scrolled = { ...rect, top: 100, bottom: 140 };
+  assert.deepEqual(elementAnchorRect(scrolled, offset), { left: 130, top: y - 100, bottom: y - 100 });
 });
