@@ -25,6 +25,10 @@ func runHostedGitHubPullRequestPreview(
 	out io.Writer,
 ) error {
 	if err := offerPreviewAgentConnect(ctx, client, backend, in, out); err != nil {
+		if errors.Is(err, errPreviewConnectAborted) {
+			fmt.Fprintln(out, previewCanceledNotice)
+			return nil
+		}
 		return err
 	}
 	backendType, err := resolveBackend(backend, out)

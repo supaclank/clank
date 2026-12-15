@@ -7,6 +7,7 @@ package clankcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -33,7 +34,16 @@ const (
 	agentConnectUnknown agentConnectState = iota
 	agentConnected
 	agentNotConnected
+	// agentConnectDeclined means the user dismissed the interactive
+	// connect UI with no agent connected.
+	agentConnectDeclined
 )
+
+// errPreviewConnectAborted ends the run when the user dismisses the
+// first-run connect UI. Not a failure — callers exit quietly on it.
+var errPreviewConnectAborted = errors.New("preview canceled from the connect screen")
+
+const previewCanceledNotice = "Preview canceled."
 
 // ensureAgentConnected offers the connect flow when no backend on this
 // machine has a connected provider, and reports the state it leaves
@@ -42,39 +52,12 @@ const (
 // backendFlag, when set, scopes the offer to that backend — the caller
 // already said which agent they want, so asking again is noise.
 //
-// Nothing here blocks the caller: a non-interactive terminal, a catalog
-// that can't be read, and a declined prompt all return without an error.
+// A non-interactive terminal and a catalog that can't be read return
+// without asking; a dismissed prompt reports agentConnectDeclined.
 func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, backendFlag agent.BackendType, in io.Reader, out io.Writer) agentConnectState {
-	listCtx, cancel := context.WithTimeout(ctx, connectProviderListTimeout)
-	defer cancel()
-	prefs, err := config.LoadPreferences()
-	if err != nil {
-		return agentConnectUnknown
-	}
-	var backends []agent.BackendType
-	if backendFlag != "" {
-		backends = []agent.BackendType{backendFlag}
-	} else {
-		backends = agent.AllBackends
-	}
-	connected := false
-	for _, bt := range backends {
-		if !prefs.IsHarnessAllowed(string(bt)) {
-			continue
-		}
-		providers, listErr := client.Host(host.HostLocal).ListAuthProviders(listCtx, bt)
-		if listErr != nil {
-			// Say nothing: whatever broke the host will surface through the
-			// caller's own work with a far better error than a guess here.
-			return agentConnectUnknown
-		}
-		if agent.IsBackendConnected(providers, bt) {
-			connected = true
-			break
-		}
-	}
-	if connected {
-		return agentConnected
+	state := readAgentConnectState(ctx, client, backendFlag)
+	if state != agentNotConnected {
+		return state
 	}
 
 	fmt.Fprintln(out, "No allowed coding-agent harness has working authentication yet.")
@@ -88,18 +71,52 @@ func ensureAgentConnected(ctx context.Context, client *daemonclient.Client, back
 		fmt.Fprintf(out, "Could not connect an agent: %v\n", err)
 		return agentNotConnected
 	}
-	if !result.IsConnected {
-		fmt.Fprintf(out, "Continuing without an agent — %s any time.\n", connectHint)
-		return agentNotConnected
+	if result.IsConnected {
+		fmt.Fprintf(out, "Allowed %s.\n", result.Backend)
+		return agentConnected
 	}
-	fmt.Fprintf(out, "Allowed %s.\n", result.Backend)
-	return agentConnected
+	// The result describes only the last harness reviewed; another one
+	// may have been connected earlier in the same run.
+	if readAgentConnectState(ctx, client, backendFlag) == agentConnected {
+		return agentConnected
+	}
+	return agentConnectDeclined
+}
+
+// readAgentConnectState reports whether any allowed backend (only
+// backendFlag, when set) has a connected provider.
+func readAgentConnectState(ctx context.Context, client *daemonclient.Client, backendFlag agent.BackendType) agentConnectState {
+	listCtx, cancel := context.WithTimeout(ctx, connectProviderListTimeout)
+	defer cancel()
+	prefs, err := config.LoadPreferences()
+	if err != nil {
+		return agentConnectUnknown
+	}
+	backends := agent.AllBackends
+	if backendFlag != "" {
+		backends = []agent.BackendType{backendFlag}
+	}
+	for _, bt := range backends {
+		if !prefs.IsHarnessAllowed(string(bt)) {
+			continue
+		}
+		providers, listErr := client.Host(host.HostLocal).ListAuthProviders(listCtx, bt)
+		if listErr != nil {
+			// Say nothing: whatever broke the host will surface through the
+			// caller's own work with a far better error than a guess here.
+			return agentConnectUnknown
+		}
+		if agent.IsBackendConnected(providers, bt) {
+			return agentConnected
+		}
+	}
+	return agentNotConnected
 }
 
 // offerPreviewAgentConnect is `clank preview`'s first-run hook. It maps
-// the --backend flag onto the connect offer and errors only on a flag
-// value that could never resolve — an unconnected agent is a warning,
-// not a reason to refuse to serve the app.
+// the --backend flag onto the connect offer. A terminal that can't be
+// asked still gets its app served, with a warning; dismissing the
+// connect UI returns errPreviewConnectAborted.
 func offerPreviewAgentConnect(ctx context.Context, client *daemonclient.Client, backendFlag string, in io.Reader, out io.Writer) error {
 	var backend agent.BackendType
 	if backendFlag != "" {
@@ -109,8 +126,11 @@ func offerPreviewAgentConnect(ctx context.Context, client *daemonclient.Client, 
 		}
 		backend = parsed
 	}
-	if ensureAgentConnected(ctx, client, backend, in, out) == agentNotConnected {
+	switch ensureAgentConnected(ctx, client, backend, in, out) {
+	case agentNotConnected:
 		fmt.Fprintln(out, "The preview still serves your app; its agent hotkey won't work until then.")
+	case agentConnectDeclined:
+		return errPreviewConnectAborted
 	}
 	return nil
 }

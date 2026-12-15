@@ -87,7 +87,7 @@ func runPreviewWithDisplayName(projectDir, launchName, backend string, port int,
 	// the attached session's) is the one this preview resolves.
 	attachedSession, err := resolveAttachSession(sigCtx, client, attachSession, projectDir, os.Stdin, os.Stdout)
 	if errors.Is(err, errPreviewAttachAborted) {
-		fmt.Println("Preview canceled.")
+		fmt.Println(previewCanceledNotice)
 		return nil
 	}
 	if err != nil {
@@ -103,6 +103,10 @@ func runPreviewWithDisplayName(projectDir, launchName, backend string, port int,
 		backend = string(bt)
 	}
 	if err := offerPreviewAgentConnect(sigCtx, client, backend, os.Stdin, os.Stdout); err != nil {
+		if errors.Is(err, errPreviewConnectAborted) {
+			fmt.Println(previewCanceledNotice)
+			return nil
+		}
 		return err
 	}
 
