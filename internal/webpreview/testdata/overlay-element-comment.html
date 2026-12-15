@@ -124,25 +124,34 @@
     await sleep(50);
     check(chips().length === 1 && !isOpen() && !root.querySelector('.hla.draft'), 'Esc must deselect an unconfirmed selection.');
 
-    // Clicking elsewhere keeps the selection as context instead of losing it.
+    // Clicking elsewhere keeps a typed comment, and drops an untouched selection.
+    const clickAway = async () => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+      document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }));
+      await sleep(50);
+    };
     await holdSelect();
     click(second);
     await releaseSelect();
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
-    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }));
-    await sleep(50);
-    check(chips().length === 2 && !chips()[1].classList.contains('cmt'), 'Clicking away must keep the selection as plain context.');
+    await clickAway();
+    check(chips().length === 1 && !isOpen() && !root.querySelector('.hla.draft'),
+      'Clicking away from an untouched selection must deselect it.');
+    await holdSelect();
+    click(second);
+    await releaseSelect();
+    input.value = 'wider';
+    await clickAway();
+    check(chips().length === 2 && chips()[1].textContent.includes('wider'), 'Clicking away must keep a typed comment.');
 
-    // Without a comment nothing is grouped: each element is attached on its own, once.
+    // Elements are only ever attached with a comment.
     await holdSelect();
     click(second);
     click(third);
     await releaseSelect();
     typeComment('');
     await sleep(50);
-    const labels = chips().map((c) => c.textContent);
-    check(chips().length === 3 && !labels.slice(1).some((l) => l.includes('elements')),
-      `An uncommented selection must attach its elements separately, without duplicates (got ${labels.join(' | ')}).`);
+    check(chips().length === 2 && !root.querySelector('.hla.draft'), 'An empty Enter must deselect, not attach bare elements.');
+    check(chips().every((c) => c.classList.contains('cmt')), 'Every element chip must carry a comment.');
   } catch (error) {
     errors.push(error.stack);
   }

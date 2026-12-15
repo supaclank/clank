@@ -3538,12 +3538,18 @@ import {
       toast(comment ? 'comment added' : 'added to context');
     } else if (t.kind === COMMENT_KIND.DRAFT) {
       attachDraft(comment);
-      toast(comment ? 'comment added' : 'added to context');
+      if (comment) toast('comment added');
+    } else if (comment) {
+      t.chip.comment = comment;
+      toast('comment updated');
+    } else if (t.chip.elements) {
+      // An element chip is its comment: saving empty removes it.
+      store.chips.splice(store.chips.indexOf(t.chip), 1);
+      toast('comment removed');
     } else {
-      // Saving empty clears the comment; the chip stays plain context.
-      if (comment) t.chip.comment = comment;
-      else delete t.chip.comment;
-      toast(comment ? 'comment updated' : 'comment cleared');
+      // A text chip stays as plain quoted context.
+      delete t.chip.comment;
+      toast('comment cleared');
     }
     hideCommentPopover();
     if (store.box === 'hidden') store.box = 'prompt';
@@ -3554,25 +3560,17 @@ import {
     ui.input.setSelectionRange(end, end);
   };
 
-  // attachDraft turns the pending selection into chips. A comment is
-  // what makes a group: without one, each element is attached on its
-  // own as plain context, once.
-  const isPlainChipOf = (node) => (c) => !c.comment && !!c.elements && c.elements.length === 1 && c.elements[0].node === node;
+  // attachDraft pins the comment to the pending selection as one chip.
+  // Elements are annotated in place, never attached as bare context: a
+  // selection left without a comment is simply deselected.
   const attachDraft = (comment) => {
-    const { elements } = store.draft;
+    if (comment) store.chips.push({ elements: store.draft.elements, comment });
     store.draft = null;
-    if (comment) {
-      store.chips.push({ elements, comment });
-      return;
-    }
-    for (const e of elements) {
-      if (!store.chips.some(isPlainChipOf(e.node))) store.chips.push({ elements: [e] });
-    }
   };
 
   // commitOpenComment keeps what an open selection comment holds when
-  // the user moves on without pressing Enter: the selection is attached,
-  // with whatever was typed. Reports whether anything changed.
+  // the user moves on without pressing Enter: a typed comment is pinned,
+  // an untouched selection is deselected. Reports whether one was open.
   const commitOpenComment = () => {
     if (!commentTarget || commentTarget.kind !== COMMENT_KIND.DRAFT) return false;
     attachDraft(ui.cpopIn.value.trim());
